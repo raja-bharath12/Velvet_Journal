@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: velvet-journal
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: velvet-data
+      mountPath: /var/lib/velvet-journal
+      sizeGB: 5
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: "3456"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: ALLOW_GUEST_MODE
+        value: "false"
+      - key: DIARY_DATA_DIR
+        value: /var/lib/velvet-journal/data
+      - key: DIARY_UPLOADS_DIR
+        value: /var/lib/velvet-journal/uploads
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
+      - key: APP_PUBLIC_URL
+        sync: false

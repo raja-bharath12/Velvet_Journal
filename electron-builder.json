@@ -1,0 +1,41 @@
+{
+  "appId": "com.velvetjournal.app",
+  "productName": "Velvet Journal",
+  "copyright": "Copyright © 2027 Velvet Journal",
+  "directories": {
+    "output": "release",
+    "buildResources": "packaging/microsoft-store/assets"
+  },
+  "files": [
+    "dist/**/*",
+    "server/**/*",
+    "!server/data/**/*",
+    "!server/uploads/**/*",
+    "electron/**/*",
+    "public/icons/**/*",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      { "target": "nsis", "arch": ["x64"] },
+      { "target": "portable", "arch": ["x64"] },
+      { "target": "appx", "arch": ["x64", "arm64"] }
+    ],
+    "icon": "public/icons/icon-512.png"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "shortcutName": "Velvet Journal"
+  },
+  "appx": {
+    "identityName": "VelvetJournal.FreeDiary",
+    "publisher": "CN=YOUR-MICROSOFT-PARTNER-CENTER-ID",
+    "publisherDisplayName": "Velvet Journal",
+    "applicationId": "VelvetJournalApp",
+    "backgroundColor": "#120f1a",
+    "showNameOnTiles": true,
+    "languages": ["en-US"]
+  }
+}

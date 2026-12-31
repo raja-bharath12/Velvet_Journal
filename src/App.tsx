@@ -1,0 +1,851 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Calendar, Globe, Image as ImageIcon, Lock, Menu, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { api, isOfflineMode, setOnLockedHandler } from './api';
+import { AuthScreen } from './components/AuthScreen';
+import { CalendarView } from './components/CalendarView';
+import { EntriesView } from './components/EntriesView';
+import { ExploreView } from './components/ExploreView';
+import { GalleryView } from './components/GalleryView';
+import { IdeaModal } from './components/IdeaModal';
+import { PinLockOverlay } from './components/PinLockOverlay';
+import { SettingsOverlay } from './components/SettingsOverlay';
+import { Sidebar } from './components/Sidebar';
+import { TagModal } from './components/TagModal';
+import { APP_NAME, t } from './constants';
+import type {
+  ActiveView,
+  Entry,
+  GalleryImage,
+  Settings,
+  SettingsSection,
+  StatsResponse,
+  Tag,
+  User,
+} from './types';
+
+interface Toast {
+  id: number;
+  msg: string;
+  isError?: boolean;
+}
+
+export const App: React.FC = () => {
+  const now = new Date();
+  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<User | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [activeSessions, setActiveSessions] = useState(1);
+
+  const [activeView, setActiveView] = useState<ActiveView>('entries');
+  const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
+  const [filterDate, setFilterDate] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [allEntriesForCal, setAllEntriesForCal] = useState<Entry[]>([]);
+  const [onThisDay, setOnThisDay] = useState<Entry[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [gallery, setGallery] = useState<GalleryImage[]>([]);
+  const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [statsPeriod, setStatsPeriod] = useState<'month' | 'year' | 'all'>('month');
+  const [statsYear, setStatsYear] = useState(now.getFullYear());
+  const [statsMonth, setStatsMonth] = useState(now.getMonth() + 1);
+
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('appearance');
+  const [tagModalOpen, setTagModalOpen] = useState(false);
+  const [editingTag, setEditingTag] = useState<Tag | null>(null);
+  const [attachTagToEntryId, setAttachTagToEntryId] = useState<string | null>(null);
+  const [ideaModalOpen, setIdeaModalOpen] = useState(false);
+  const [pinMode, setPinMode] = useState<'setup' | 'change-current' | 'change-new' | 'disable' | 'confirm-delete' | null>(null);
+  const [pendingCurrentPin, setPendingCurrentPin] = useState('');
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const lastReminderDayRef = useRef<string>('');
+
+  const notify = useCallback((msg: string, isError = false) => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, msg, isError }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((x) => x.id !== id));
+    }, 3200);
+  }, []);
+
+  // Live online / offline detector banner
+  useEffect(() => {
+    const onOffline = () => {
+      setIsOnline(false);
+      notify('No internet — continuing offline', true);
+    };
+    const onOnline = () => {
+      setIsOnline(true);
+      notify('Back online');
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [notify]);
+
+  // Global 423 Locked handler — immediately displays PIN lock gate!
+  useEffect(() => {
+    setOnLockedHandler(() => {
+      setUser((prev) => (prev ? { ...prev, isLocked: true } : prev));
+    });
+    return () => setOnLockedHandler(null);
+  }, []);
+
+  // Register offline-ready service worker (required for Android PWA & Microsoft Store PWABuilder)
+  useEffect(() => {
+    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  }, []);
+
+  // Apply live theme + accent color attributes
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!settings) {
+      root.setAttribute('data-theme', 'dark');
+      root.setAttribute('data-accent', 'violet');
+      return;
+    }
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const useDark =
+        settings.themeMode === 'dark' || (settings.themeMode === 'system' && Boolean(mq?.matches));
+      root.setAttribute('data-theme', useDark ? settings.darkTheme : settings.lightTheme);
+      root.setAttribute('data-accent', settings.themeColor);
+    };
+    apply();
+    mq?.addEventListener?.('change', apply);
+    return () => mq?.removeEventListener?.('change', apply);
+  }, [settings?.themeMode, settings?.lightTheme, settings?.darkTheme, settings?.themeColor]);
+
+  // Debounce search
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 200);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Daily reminder check
+  useEffect(() => {
+    if (!settings?.dailyReminder) return;
+    const interval = window.setInterval(() => {
+      const d = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      const dayKey = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      if (hhmm === settings.reminderTime && lastReminderDayRef.current !== dayKey) {
+        lastReminderDayRef.current = dayKey;
+        notify('Time for your daily reflection!');
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification(APP_NAME, { body: 'Time to write your daily entry.' });
+        }
+      }
+    }, 30000);
+    return () => window.clearInterval(interval);
+  }, [settings?.dailyReminder, settings?.reminderTime, notify]);
+
+  const loadTags = useCallback(async () => {
+    const res = await api.getTags();
+    setTags(res.tags);
+  }, []);
+
+  const loadEntries = useCallback(async () => {
+    if (!settings) return;
+    const res = await api.getEntries({
+      search: debouncedSearch || undefined,
+      tagId: activeView === 'tag' && selectedTagId ? selectedTagId : undefined,
+      date: filterDate || undefined,
+      deleted: activeView === 'deleted' ? '1' : '0',
+      order: settings.entryOrder,
+    });
+    setEntries(res.entries);
+    if (activeView !== 'deleted') {
+      setAllEntriesForCal((prev) => (debouncedSearch || activeView === 'tag' || filterDate ? prev : res.entries));
+    }
+  }, [settings, debouncedSearch, activeView, selectedTagId, filterDate]);
+
+  const loadAllForCalendar = useCallback(async () => {
+    const res = await api.getEntries({ deleted: '0', order: 'newest' });
+    setAllEntriesForCal(res.entries);
+  }, []);
+
+  const loadGallery = useCallback(async () => {
+    const res = await api.getGallery();
+    setGallery(res.images);
+  }, []);
+
+  const loadStats = useCallback(async () => {
+    const res = await api.getStats({ period: statsPeriod, year: statsYear, month: statsMonth });
+    setStats(res);
+  }, [statsPeriod, statsYear, statsMonth]);
+
+  const loadOnThisDay = useCallback(async () => {
+    if (!settings?.showOnThisDay) {
+      setOnThisDay([]);
+      return;
+    }
+    const res = await api.getOnThisDay(settings.moreOnThisDay);
+    setOnThisDay(res.entries);
+  }, [settings?.showOnThisDay, settings?.moreOnThisDay]);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([loadTags(), loadEntries(), loadAllForCalendar(), loadGallery(), loadStats(), loadOnThisDay()]);
+  }, [loadTags, loadEntries, loadAllForCalendar, loadGallery, loadStats, loadOnThisDay]);
+
+  const handleCreateEntry = useCallback(
+    async (opts?: { initialDate?: string; title?: string; body?: string }): Promise<Entry | null> => {
+      try {
+        const res = await api.createEntry({
+          title: opts?.title || '',
+          body: opts?.body || '',
+          entryDate: opts?.initialDate,
+          tagIds: activeView === 'tag' && selectedTagId ? [selectedTagId] : [],
+        });
+        setFilterDate(null);
+        setEntries((prev) => [res.entry, ...prev]);
+        setAllEntriesForCal((prev) => [res.entry, ...prev]);
+        void loadStats();
+        return res.entry;
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not create entry', true);
+        return null;
+      }
+    },
+    [activeView, selectedTagId, loadStats, notify]
+  );
+
+  // Handle URL shortcut actions AND Google OAuth callback feedback toasts
+  useEffect(() => {
+    const qs = new URLSearchParams(window.location.search);
+    const googleState = qs.get('google');
+    if (googleState) {
+      const email = qs.get('email');
+      const reason = qs.get('reason');
+      if (googleState === 'success') notify(`Signed in with Google${email ? ` (${email})` : ''}`);
+      else if (googleState === 'linked') notify(`Google account linked${email ? ` (${email})` : ''}`);
+      else if (googleState === 'unconfigured') notify(reason || 'Add Google OAuth keys to .env to connect Google.', true);
+      else if (googleState === 'error') notify(reason || 'Google sign-in failed.', true);
+      window.history.replaceState({}, '', '/');
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    if (!user || user.isLocked) return;
+    const qs = new URLSearchParams(window.location.search);
+    const v = qs.get('view');
+    if (v === 'calendar' || v === 'explore' || v === 'gallery') setActiveView(v);
+    if (qs.get('action') === 'new') {
+      window.history.replaceState({}, '', '/');
+      void handleCreateEntry().then((created) => {
+        if (created) {
+          setActiveView('entries');
+          setSelectedEntryId(created.id);
+        }
+      });
+    }
+  }, [user?.id, user?.isLocked]);
+
+  // Keyboard shortcuts (PC power-user feel, strictly blocked while locked!)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!user || user.isLocked) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        void handleCreateEntry().then((created) => {
+          if (created) {
+            setActiveView('entries');
+            setSelectedEntryId(created.id);
+          }
+        });
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        const searchEl = document.querySelector<HTMLInputElement>('.sidebar-search input');
+        searchEl?.focus();
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' && user.pinEnabled) {
+        e.preventDefault();
+        void api.lockSession().then(() => setUser((p) => (p ? { ...p, isLocked: true } : p)));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [handleCreateEntry, user]);
+
+  useEffect(() => {
+    api
+      .me()
+      .then((res) => {
+        setUser(res.user);
+        setSettings(res.settings);
+        setActiveSessions(res.activeSessions || 1);
+        if (res.settings?.openCalendarOnStartup) setActiveView('calendar');
+      })
+      .catch(() => notify('Could not initialize journal', true))
+      .finally(() => setLoading(false));
+  }, [notify]);
+
+  useEffect(() => {
+    if (!user || !settings || user.isLocked) return;
+    void loadTags();
+    void loadAllForCalendar();
+    void loadGallery();
+  }, [user?.id, user?.isLocked]);
+
+  useEffect(() => {
+    if (!user || !settings || user.isLocked) return;
+    void loadEntries();
+  }, [user?.id, user?.isLocked, loadEntries]);
+
+  useEffect(() => {
+    if (!user || !settings || user.isLocked) return;
+    void loadStats();
+  }, [user?.id, user?.isLocked, loadStats]);
+
+  useEffect(() => {
+    if (!user || !settings || user.isLocked) return;
+    void loadOnThisDay();
+  }, [user?.id, user?.isLocked, loadOnThisDay]);
+
+  useEffect(() => {
+    if (user && activeView === 'gallery') void loadGallery();
+  }, [user, activeView, loadGallery]);
+
+  const handleUpdateSettings = async (patch: Partial<Settings>) => {
+    try {
+      const res = await api.updateSettings(patch);
+      setSettings(res.settings);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Failed to save setting', true);
+    }
+  };
+
+  const handleResetFormatting = async () => {
+    try {
+      const res = await api.resetFormatting();
+      setSettings(res.settings);
+      notify('Formatting reset');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Reset failed', true);
+    }
+  };
+
+  const handleEntryUpdated = (updated: Entry) => {
+    setEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+    setAllEntriesForCal((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+    void loadTags();
+    void loadGallery();
+    void loadStats();
+  };
+
+  const handleEntryDuplicated = (copy: Entry) => {
+    setEntries((prev) => [copy, ...prev]);
+    setAllEntriesForCal((prev) => [copy, ...prev]);
+    setSelectedEntryId(copy.id);
+    void loadStats();
+  };
+
+  const handleEntryRemoved = (id: string) => {
+    setEntries((prev) => prev.filter((e) => e.id !== id));
+    setAllEntriesForCal((prev) => prev.filter((e) => e.id !== id));
+    if (selectedEntryId === id) setSelectedEntryId(null);
+  };
+
+  const handleSaveTag = async (payload: { name: string; color: string }, id?: string) => {
+    if (id) {
+      await api.updateTag(id, payload);
+      notify('Tag updated');
+    } else {
+      const created = await api.createTag(payload);
+      // Auto-attach when created from inside an entry's Add tag menu!
+      if (attachTagToEntryId) {
+        const target =
+          entries.find((e) => e.id === attachTagToEntryId) ||
+          allEntriesForCal.find((e) => e.id === attachTagToEntryId);
+        if (target) {
+          const nextIds = [...target.tags.map((tg) => tg.id), created.tag.id];
+          await api.updateEntry(target.id, { tagIds: nextIds });
+        }
+        setAttachTagToEntryId(null);
+      }
+      notify('Tag created');
+    }
+    await Promise.all([loadTags(), loadEntries(), loadAllForCalendar(), loadStats()]);
+  };
+
+  const handleDeleteTag = async (tag: Tag) => {
+    if (!window.confirm(`Delete tag "${tag.name}"? Entries themselves will stay safe.`)) return;
+    await api.deleteTag(tag.id);
+    if (selectedTagId === tag.id) {
+      setSelectedTagId(null);
+      setActiveView('entries');
+    }
+    await Promise.all([loadTags(), loadEntries(), loadStats()]);
+    notify('Tag deleted');
+  };
+
+  const unknownRoute =
+    typeof window !== 'undefined' &&
+    window.location.pathname !== '/' &&
+    window.location.pathname !== '/index.html';
+
+  if (unknownRoute) {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card" style={{ textAlign: 'center', maxWidth: 400 }}>
+          <div style={{ fontSize: 52, fontWeight: 800, color: 'var(--accent)', lineHeight: 1 }}>404</div>
+          <h1 style={{ margin: '4px 0' }}>Page not found</h1>
+          <p className="settings-desc">
+            The page <code>{window.location.pathname}</code> does not exist. Your diary entries are safe.
+          </p>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                window.location.href = '/';
+              }}
+            >
+              Back to {APP_NAME}
+            </button>
+            <a className="btn" href="/support.html">
+              Help
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="auth-screen">
+        <span style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Loading {APP_NAME}…</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthScreen
+        onSignedIn={(data) => {
+          setUser(data.user);
+          setSettings(data.settings);
+          setActiveSessions(data.activeSessions);
+          if (data.settings?.openCalendarOnStartup) setActiveView('calendar');
+          setSelectedEntryId(null);
+        }}
+      />
+    );
+  }
+
+  // Strictly block main UI while PIN-locked (server withholds settings & data until unlocked!)
+  if (user.pinEnabled && user.isLocked) {
+    return (
+      <div className="app-shell">
+        <div className="ambient-aura" aria-hidden="true" />
+        <PinLockOverlay
+          mode="unlock"
+          onComplete={async (pin) => {
+            const res = await api.verifyPin(pin);
+            if (res.settings) setSettings(res.settings);
+            setUser((prev) => (prev ? { ...prev, isLocked: false } : prev));
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (!settings) {
+    return (
+      <div className="auth-screen">
+        <span style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Loading workspace…</span>
+      </div>
+    );
+  }
+
+  const activeTag = tags.find((tg) => tg.id === selectedTagId) || null;
+  const headerTitle =
+    activeView === 'deleted'
+      ? t(settings.language, 'deleted')
+      : activeView === 'tag' && activeTag
+      ? activeTag.name
+      : t(settings.language, 'entries');
+
+  return (
+    <div className="app-shell">
+      <div className="ambient-aura" aria-hidden="true" />
+      {/* Slim Native-Style Titlebar */}
+      <header className="app-topbar">
+        <div className="app-brand">
+          <button
+            type="button"
+            className="icon-btn mobile-only-btn"
+            style={{ width: 26, height: 26 }}
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open menu"
+          >
+            <Menu size={15} />
+          </button>
+          <img src="/icon.svg" alt="" className="app-brand-icon" />
+          <span style={{ fontWeight: 600 }}>{APP_NAME}</span>
+        </div>
+        <div className="app-topbar-actions">
+          <span className="free-pill">{isOfflineMode() ? 'Offline Free' : 'Free Edition'}</span>
+          {user.pinEnabled && !user.isLocked && (
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 26, height: 26 }}
+              title="Lock diary (Ctrl+L)"
+              onClick={async () => {
+                await api.lockSession();
+                setUser((prev) => (prev ? { ...prev, isLocked: true } : prev));
+              }}
+            >
+              <Lock size={14} />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Live Offline Status Banner */}
+      {!isOnline && (
+        <div className="offline-banner" role="status">
+          <span>No internet connection — entries continue saving locally.</span>
+          <a href="/offline.html">Offline guide</a>
+        </div>
+      )}
+
+      <div className="app-body">
+        <Sidebar
+          activeView={activeView}
+          selectedTagId={selectedTagId}
+          searchQuery={searchQuery}
+          onSearchChange={(q) => {
+            setSearchQuery(q);
+            if (q && activeView !== 'entries' && activeView !== 'tag' && activeView !== 'deleted') {
+              setActiveView('entries');
+            }
+          }}
+          onSelectView={(view, tagId = null) => {
+            setActiveView(view);
+            setSelectedTagId(tagId);
+            setFilterDate(null);
+            setSelectedEntryId(null);
+          }}
+          tags={tags}
+          settings={settings}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          mobileOpen={mobileMenuOpen}
+          onCloseMobile={() => setMobileMenuOpen(false)}
+          onOpenCreateTag={() => {
+            setEditingTag(null);
+            setTagModalOpen(true);
+          }}
+          onOpenIdea={() => setIdeaModalOpen(true)}
+          onOpenSettings={() => {
+            setSettingsSection('appearance');
+            setSettingsOpen(true);
+          }}
+        />
+
+        {(activeView === 'entries' || activeView === 'tag' || activeView === 'deleted') && (
+          <EntriesView
+            mode={activeView === 'deleted' ? 'deleted' : activeView === 'tag' ? 'tag' : 'feed'}
+            headerTitle={headerTitle}
+            entries={entries}
+            onThisDay={onThisDay}
+            tags={tags}
+            settings={settings}
+            selectedEntryId={selectedEntryId}
+            onSelectEntry={setSelectedEntryId}
+            onCreateEntry={async (opts) => {
+              const created = await handleCreateEntry(opts);
+              if (created) {
+                setActiveView(activeView === 'tag' ? 'tag' : 'entries');
+                setSelectedEntryId(created.id);
+              }
+            }}
+            onEntryUpdated={handleEntryUpdated}
+            onEntryDuplicated={handleEntryDuplicated}
+            onEntryRemoved={handleEntryRemoved}
+            onRefreshAll={refreshAll}
+            onOpenCreateTag={() => {
+              setEditingTag(null);
+              setAttachTagToEntryId(selectedEntryId);
+              setTagModalOpen(true);
+            }}
+            onPreviewImage={setLightboxUrl}
+            onNotify={notify}
+            filterDateLabel={filterDate}
+            onClearFilterDate={() => setFilterDate(null)}
+          />
+        )}
+
+        {activeView === 'calendar' && (
+          <CalendarView
+            entries={allEntriesForCal}
+            tags={tags}
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+            onCreateEntryForDate={async (dateKey) => handleCreateEntry({ initialDate: dateKey })}
+            onEntryUpdated={handleEntryUpdated}
+            onEntryDuplicated={handleEntryDuplicated}
+            onEntryRemoved={handleEntryRemoved}
+            onRefreshAll={refreshAll}
+            onOpenCreateTag={() => {
+              setEditingTag(null);
+              setAttachTagToEntryId(null);
+              setTagModalOpen(true);
+            }}
+            onPreviewImage={setLightboxUrl}
+            onNotify={notify}
+          />
+        )}
+
+        {activeView === 'explore' && (
+          <ExploreView
+            stats={stats}
+            period={statsPeriod}
+            year={statsYear}
+            month={statsMonth}
+            settings={settings}
+            onChangePeriod={(p, y, m) => {
+              setStatsPeriod(p);
+              setStatsYear(y);
+              setStatsMonth(m);
+            }}
+            onJumpToDate={(dateKey) => {
+              setFilterDate(dateKey);
+              setActiveView('entries');
+              setSelectedTagId(null);
+              setSelectedEntryId(null);
+            }}
+            onJumpToTag={(tagId) => {
+              setSelectedTagId(tagId);
+              setActiveView('tag');
+              setFilterDate(null);
+              setSelectedEntryId(null);
+            }}
+          />
+        )}
+
+        {activeView === 'gallery' && (
+          <GalleryView
+            images={gallery}
+            settings={settings}
+            onPreviewImage={setLightboxUrl}
+            onOpenEntry={(entryId) => {
+              setActiveView('entries');
+              setSelectedTagId(null);
+              setFilterDate(null);
+              setSelectedEntryId(entryId);
+            }}
+          />
+        )}
+      </div>
+
+      {/* Android / Mobile Bottom Navigation Bar with Center FAB */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+        <button
+          type="button"
+          className={`mbn-btn ${activeView === 'entries' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveView('entries');
+            setSelectedTagId(null);
+            setFilterDate(null);
+          }}
+        >
+          <SlidersHorizontal size={19} />
+          <span>{t(settings.language, 'entries')}</span>
+        </button>
+        <button
+          type="button"
+          className={`mbn-btn ${activeView === 'calendar' ? 'active' : ''}`}
+          onClick={() => setActiveView('calendar')}
+        >
+          <Calendar size={19} />
+          <span>{t(settings.language, 'calendar')}</span>
+        </button>
+        <button
+          type="button"
+          className="mbn-fab"
+          aria-label="New entry"
+          onClick={() =>
+            void handleCreateEntry().then((created) => {
+              if (created) {
+                setActiveView('entries');
+                setSelectedEntryId(created.id);
+              }
+            })
+          }
+        >
+          <Plus size={22} />
+        </button>
+        <button
+          type="button"
+          className={`mbn-btn ${activeView === 'explore' ? 'active' : ''}`}
+          onClick={() => setActiveView('explore')}
+        >
+          <Globe size={19} />
+          <span>{t(settings.language, 'explore')}</span>
+        </button>
+        <button
+          type="button"
+          className={`mbn-btn ${activeView === 'gallery' ? 'active' : ''}`}
+          onClick={() => setActiveView('gallery')}
+        >
+          <ImageIcon size={19} />
+          <span>{t(settings.language, 'gallery')}</span>
+        </button>
+      </nav>
+
+      {/* Settings Overlay */}
+      <SettingsOverlay
+        open={settingsOpen}
+        initialSection={settingsSection}
+        user={user}
+        settings={settings}
+        tags={tags}
+        activeSessionsCount={activeSessions}
+        totalEntries={stats?.totalEntriesAllTime ?? allEntriesForCal.length}
+        onClose={() => setSettingsOpen(false)}
+        onUpdateSettings={handleUpdateSettings}
+        onResetFormatting={handleResetFormatting}
+        onUserUpdated={setUser}
+        onSignedOut={() => {
+          setSettingsOpen(false);
+          setUser(null);
+          setSettings(null);
+          setEntries([]);
+          setTags([]);
+          setGallery([]);
+          setStats(null);
+          setSelectedEntryId(null);
+        }}
+        onOpenCreateTag={() => {
+          setEditingTag(null);
+          setTagModalOpen(true);
+        }}
+        onEditTag={(tag) => {
+          setEditingTag(tag);
+          setTagModalOpen(true);
+        }}
+        onDeleteTag={handleDeleteTag}
+        onOpenPinSetup={() => {
+          setPendingCurrentPin('');
+          setPinMode('setup');
+        }}
+        onOpenPinChange={() => {
+          setPendingCurrentPin('');
+          setPinMode('change-current');
+        }}
+        onOpenPinDisable={() => setPinMode('disable')}
+        onOpenDeleteConfirm={() => setPinMode('confirm-delete')}
+        onLockNow={async () => {
+          await api.lockSession();
+          setUser((prev) => (prev ? { ...prev, isLocked: true } : prev));
+          setSettingsOpen(false);
+        }}
+        onSessionsCountChange={setActiveSessions}
+        onRefreshData={refreshAll}
+        onNotify={notify}
+      />
+
+      <TagModal
+        open={tagModalOpen}
+        editingTag={editingTag}
+        onClose={() => {
+          setTagModalOpen(false);
+          setEditingTag(null);
+          setAttachTagToEntryId(null);
+        }}
+        onSave={handleSaveTag}
+      />
+
+      <IdeaModal open={ideaModalOpen} onClose={() => setIdeaModalOpen(false)} onNotify={notify} />
+
+      {pinMode && (
+        <PinLockOverlay
+          mode={pinMode}
+          onCancel={() => {
+            setPendingCurrentPin('');
+            setPinMode(null);
+          }}
+          onComplete={async (pin) => {
+            if (pinMode === 'setup') {
+              const res = await api.setPin(pin);
+              setUser(res.user);
+              notify('PIN-code enabled');
+              setPinMode(null);
+            } else if (pinMode === 'change-current') {
+              await api.verifyPin(pin);
+              setPendingCurrentPin(pin);
+              setPinMode('change-new');
+            } else if (pinMode === 'change-new') {
+              const res = await api.setPin(pin, pendingCurrentPin);
+              setUser(res.user);
+              setPendingCurrentPin('');
+              notify('PIN-code updated');
+              setPinMode(null);
+            } else if (pinMode === 'confirm-delete') {
+              await api.deleteAccount(pin);
+              setPinMode(null);
+              setSettingsOpen(false);
+              setUser(null);
+              setSettings(null);
+              setEntries([]);
+              setTags([]);
+              setGallery([]);
+              setStats(null);
+              setSelectedEntryId(null);
+              notify('Account deleted');
+            } else {
+              const res = await api.disablePin(pin);
+              setUser(res.user);
+              notify('PIN-code disabled');
+              setPinMode(null);
+            }
+          }}
+        />
+      )}
+
+      {lightboxUrl && (
+        <div className="modal-backdrop" onClick={() => setLightboxUrl(null)}>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ position: 'fixed', top: 18, right: 18, background: 'rgba(0,0,0,0.6)', color: '#fff' }}
+            onClick={() => setLightboxUrl(null)}
+          >
+            <X size={20} />
+          </button>
+          <img src={lightboxUrl} alt="Preview" className="lightbox-img" onClick={(e) => e.stopPropagation()} />
+        </div>
+      )}
+
+      <div className="toast-container">
+        {toasts.map((toast) => (
+          <div key={toast.id} className={`toast-item ${toast.isError ? 'error' : ''}`}>
+            {toast.msg}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};

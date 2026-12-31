@@ -1,0 +1,13 @@
+node_modules
+dist
+release
+android
+electron
+packaging
+.git
+.env
+.env.local
+server/data
+server/uploads
+*.log
+*.jks

@@ -1,0 +1,385 @@
+const express = require('express');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const multer = require('multer');
+const JSZip = require('jszip');
+const { db, UPLOADS_DIR, getSettings, hydrateEntry, formatLocalIsoOffset, plainToHtml, sanitizeHtml, stripHtml, logAudit } = require('../db');
+const { requireAuth, requireUnlocked } = require('../auth');
+
+const router = express.Router();
+router.use(requireAuth, requireUnlocked);
+
+const memUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 },
+});
+
+const MOOD_LABELS = { 1: 'Awful', 2: 'Low', 3: 'Okay', 4: 'Good', 5: 'Great' };
+
+function getAllActiveEntries(userId) {
+  return db
+    .prepare(`SELECT * FROM entries WHERE user_id = ? AND deleted_at IS NULL ORDER BY entry_date DESC`)
+    .all(userId)
+    .map(hydrateEntry);
+}
+
+function getAllTags(userId) {
+  return db
+    .prepare(`SELECT id, name, color, created_at FROM tags WHERE user_id = ? ORDER BY name ASC`)
+    .all(userId);
+}
+
+function ensureTag(userId, name, color = '#7c5cbf') {
+  const cleanName = String(name || '').trim().slice(0, 48);
+  if (!cleanName) return null;
+  const existing = db
+    .prepare(`SELECT id FROM tags WHERE user_id = ? AND lower(name) = lower(?)`)
+    .get(userId, cleanName);
+  if (existing) return existing.id;
+  const id = crypto.randomUUID();
+  const safeColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#7c5cbf';
+  db.prepare(`INSERT INTO tags (id, user_id, name, color, created_at) VALUES (?, ?, ?, ?, ?)`).run(
+    id,
+    userId,
+    cleanName,
+    safeColor,
+    new Date().toISOString()
+  );
+  return id;
+}
+
+router.get('/export/txt', (req, res) => {
+  const entries = getAllActiveEntries(req.user.id);
+  const lines = [
+    'Velvet Journal Export',
+    `Exported: ${new Date().toISOString()}`,
+    `Entries: ${entries.length}`,
+    '='.repeat(48),
+    '',
+  ];
+  for (const e of entries) {
+    lines.push(`Date: ${e.entryDate}`);
+    if (e.mood) lines.push(`Mood: ${MOOD_LABELS[e.mood] || e.mood}`);
+    if (e.weather) lines.push(`Weather: ${e.weather.icon} ${e.weather.tempC}°C ${e.weather.label}${e.weather.city ? ` (${e.weather.city})` : ''}`);
+    if (e.tags.length > 0) lines.push(`Tags: ${e.tags.map((t) => `#${t.name}`).join(' ')}`);
+    if (e.title) lines.push(`Title: ${e.title}`);
+    lines.push('');
+    lines.push(e.body || '');
+    lines.push('');
+    lines.push('-'.repeat(48));
+    lines.push('');
+  }
+  logAudit(req.user.id, 'DATA_EXPORTED', 'TXT export', req);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="velvet-journal-export.txt"');
+  return res.send(lines.join('\n'));
+});
+
+router.get('/export/json', (req, res) => {
+  const payload = {
+    app: 'Velvet Journal',
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    settings: getSettings(req.user.id),
+    tags: getAllTags(req.user.id),
+    entries: getAllActiveEntries(req.user.id),
+  };
+  logAudit(req.user.id, 'DATA_EXPORTED', 'JSON backup', req);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="velvet-journal-backup.json"');
+  return res.send(JSON.stringify(payload, null, 2));
+});
+
+router.get('/export/zip', async (req, res) => {
+  try {
+    const zip = new JSZip();
+    const entries = getAllActiveEntries(req.user.id);
+    const tags = getAllTags(req.user.id);
+    const settings = getSettings(req.user.id);
+
+    zip.file(
+      'backup.json',
+      JSON.stringify(
+        {
+          app: 'Velvet Journal',
+          version: 2,
+          exportedAt: new Date().toISOString(),
+          settings,
+          tags,
+          entries,
+        },
+        null,
+        2
+      )
+    );
+    zip.file('tags.json', JSON.stringify(tags, null, 2));
+    zip.file('entries.json', JSON.stringify(entries, null, 2));
+
+    const mediaFolder = zip.folder('media');
+    for (const e of entries) {
+      for (const a of e.attachments) {
+        const safeName = path.basename(a.filename);
+        const full = path.join(UPLOADS_DIR, safeName);
+        if (full.startsWith(UPLOADS_DIR) && fs.existsSync(full)) {
+          mediaFolder.file(safeName, fs.readFileSync(full));
+        }
+      }
+    }
+
+    const buf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    logAudit(req.user.id, 'DATA_EXPORTED', 'ZIP full backup', req);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="velvet-journal-backup.zip"');
+    return res.send(buf);
+  } catch (err) {
+    return res.status(500).json({ error: 'Failed to build backup archive.' });
+  }
+});
+
+function importNormalizedEntries(userId, rawTags, rawEntries) {
+  const tagMap = new Map();
+  let importedTags = 0;
+  let importedEntries = 0;
+
+  if (Array.isArray(rawTags)) {
+    for (const t of rawTags) {
+      const id = ensureTag(userId, t.name, t.color);
+      if (id) {
+        if (t.id) tagMap.set(t.id, id);
+        tagMap.set(String(t.name).toLowerCase(), id);
+        importedTags += 1;
+      }
+    }
+  }
+
+  const insertEntry = db.prepare(`
+    INSERT INTO entries (id, user_id, title, body, body_html, mood, weather_temp, weather_label, weather_icon, weather_city, entry_date, is_pinned, is_favorite, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const linkTag = db.prepare(`INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)`);
+
+  const nowIso = new Date().toISOString();
+  for (const e of rawEntries) {
+    const newId = crypto.randomUUID();
+    const title = String(e.title || '').slice(0, 300);
+    const rawHtml = typeof e.bodyHtml === 'string' && e.bodyHtml.trim() ? sanitizeHtml(e.bodyHtml) : '';
+    const body = String(e.body || e.text || '') || stripHtml(rawHtml);
+    const bodyHtml = rawHtml || plainToHtml(body);
+    const moodVal = e.mood !== null && e.mood !== undefined && !Number.isNaN(Number(e.mood))
+      ? Math.min(5, Math.max(1, Math.round(Number(e.mood))))
+      : null;
+    const w = e.weather && typeof e.weather === 'object' && !Number.isNaN(Number(e.weather.tempC)) ? e.weather : null;
+    const rawDate = e.entryDate || e.entry_date || e.creationDate || e.date_journal || nowIso;
+    let entryDate = formatLocalIsoOffset(new Date());
+    if (typeof rawDate === 'number') {
+      entryDate = formatLocalIsoOffset(new Date(rawDate));
+    } else if (typeof rawDate === 'string' && rawDate.length >= 10) {
+      const parsed = new Date(rawDate);
+      entryDate = Number.isNaN(parsed.getTime()) ? rawDate.slice(0, 19) : formatLocalIsoOffset(parsed);
+    }
+
+    insertEntry.run(
+      newId,
+      userId,
+      title,
+      body,
+      bodyHtml,
+      moodVal,
+      w ? Number(w.tempC) : null,
+      w ? String(w.label || '').slice(0, 60) : null,
+      w ? String(w.icon || '🌡️').slice(0, 12) : null,
+      w ? String(w.city || '').slice(0, 100) : null,
+      entryDate,
+      e.isPinned ? 1 : 0,
+      e.isFavorite ? 1 : 0,
+      e.createdAt || nowIso,
+      e.updatedAt || nowIso
+    );
+
+    if (Array.isArray(e.tags)) {
+      for (const t of e.tags) {
+        const tagId =
+          typeof t === 'string'
+            ? ensureTag(userId, t)
+            : tagMap.get(t.id) || ensureTag(userId, t.name, t.color);
+        if (tagId) linkTag.run(newId, tagId);
+      }
+    }
+    importedEntries += 1;
+  }
+
+  return { importedEntries, importedTags, lastMap: null };
+}
+
+router.post('/import/json', memUpload.single('file'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Please select a JSON file.' });
+    const data = JSON.parse(req.file.buffer.toString('utf8'));
+    const rawEntries = Array.isArray(data) ? data : Array.isArray(data.entries) ? data.entries : [];
+    const rawTags = Array.isArray(data.tags) ? data.tags : [];
+    const result = importNormalizedEntries(req.user.id, rawTags, rawEntries);
+    return res.json({ ok: true, ...result });
+  } catch {
+    return res.status(400).json({ error: 'Invalid JSON backup file.' });
+  }
+});
+
+router.post('/import/zip', memUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Please select a ZIP backup file.' });
+    const zip = await JSZip.loadAsync(req.file.buffer);
+    let rawEntries = [];
+    let rawTags = [];
+
+    if (zip.file('backup.json')) {
+      const parsed = JSON.parse(await zip.file('backup.json').async('string'));
+      rawEntries = Array.isArray(parsed.entries) ? parsed.entries : [];
+      rawTags = Array.isArray(parsed.tags) ? parsed.tags : [];
+    } else if (zip.file('entries.json')) {
+      rawEntries = JSON.parse(await zip.file('entries.json').async('string'));
+      if (zip.file('tags.json')) {
+        rawTags = JSON.parse(await zip.file('tags.json').async('string'));
+      }
+    } else {
+      return res.status(400).json({ error: 'ZIP does not contain backup.json or entries.json.' });
+    }
+
+    const insertEntry = db.prepare(`
+      INSERT INTO entries (id, user_id, title, body, body_html, mood, entry_date, is_pinned, is_favorite, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const linkTag = db.prepare(`INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)`);
+    const insertAtt = db.prepare(`
+      INSERT INTO attachments (id, user_id, entry_id, filename, original_name, mime_type, size, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const tagMap = new Map();
+    for (const t of rawTags) {
+      const id = ensureTag(req.user.id, t.name, t.color);
+      if (id && t.id) tagMap.set(t.id, id);
+    }
+
+    let importedEntries = 0;
+    let importedMedia = 0;
+    const nowIso = new Date().toISOString();
+
+    for (const e of rawEntries) {
+      const newEntryId = crypto.randomUUID();
+      const rawHtml = typeof e.bodyHtml === 'string' && e.bodyHtml.trim() ? sanitizeHtml(e.bodyHtml) : '';
+      const bodyStr = String(e.body || '') || stripHtml(rawHtml);
+      const bodyHtml = rawHtml || plainToHtml(bodyStr);
+      insertEntry.run(
+        newEntryId,
+        req.user.id,
+        String(e.title || '').slice(0, 300),
+        bodyStr,
+        bodyHtml,
+        e.mood === null || e.mood === undefined ? null : Math.min(5, Math.max(1, Number(e.mood))),
+        String(e.entryDate || formatLocalIsoOffset(new Date())).slice(0, 19),
+        e.isPinned ? 1 : 0,
+        e.isFavorite ? 1 : 0,
+        e.createdAt || nowIso,
+        e.updatedAt || nowIso
+      );
+      if (Array.isArray(e.tags)) {
+        for (const t of e.tags) {
+          const tid = typeof t === 'string' ? ensureTag(req.user.id, t) : tagMap.get(t.id) || ensureTag(req.user.id, t.name, t.color);
+          if (tid) linkTag.run(newEntryId, tid);
+        }
+      }
+      if (Array.isArray(e.attachments)) {
+        for (const a of e.attachments) {
+          const safeOld = path.basename(String(a.filename || ''));
+          const zFile = zip.file(`media/${safeOld}`);
+          if (zFile) {
+            const ext = path.extname(safeOld).toLowerCase();
+            if (!['.png', '.jpg', '.jpeg', '.webp', '.gif', '.webm', '.m4a', '.mp3', '.ogg', '.wav'].includes(ext)) continue;
+            const buf = await zFile.async('nodebuffer');
+            if (buf.length > 20 * 1024 * 1024) continue;
+            const newName = `${crypto.randomUUID()}${ext}`;
+            fs.writeFileSync(path.join(UPLOADS_DIR, newName), buf);
+            insertAtt.run(
+              crypto.randomUUID(),
+              req.user.id,
+              newEntryId,
+              newName,
+              String(a.originalName || safeOld).slice(0, 160),
+              String(a.mimeType || 'image/png'),
+              buf.length,
+              nowIso
+            );
+            importedMedia += 1;
+          }
+        }
+      }
+      importedEntries += 1;
+    }
+
+    return res.json({ ok: true, importedEntries, importedMedia });
+  } catch {
+    return res.status(400).json({ error: 'Could not read ZIP archive.' });
+  }
+});
+
+router.post('/import/journey', memUpload.single('file'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Please select a Journey JSON file.' });
+    const parsed = JSON.parse(req.file.buffer.toString('utf8'));
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    const normalized = list.map((item) => {
+      let mood = null;
+      if (typeof item.sentiment === 'number') {
+        mood = item.sentiment >= 0.5 ? 5 : item.sentiment > 0 ? 4 : item.sentiment === 0 ? 3 : item.sentiment > -0.5 ? 2 : 1;
+      } else if (typeof item.mood === 'number') {
+        mood = Math.min(5, Math.max(1, item.mood));
+      }
+      const rawHtml = sanitizeHtml(String(item.text || ''));
+      const rawText = stripHtml(rawHtml);
+      return {
+        title: String(item.title || '').slice(0, 300),
+        body: rawText,
+        bodyHtml: rawHtml,
+        mood,
+        entryDate: item.date_journal || new Date().toISOString(),
+        tags: Array.isArray(item.tags) ? item.tags : [],
+      };
+    });
+    const result = importNormalizedEntries(req.user.id, [], normalized);
+    return res.json({ ok: true, ...result });
+  } catch {
+    return res.status(400).json({ error: 'Invalid Journey export file.' });
+  }
+});
+
+router.post('/import/dayone', memUpload.single('file'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Please select a Day One JSON file.' });
+    const parsed = JSON.parse(req.file.buffer.toString('utf8'));
+    const list = Array.isArray(parsed.entries) ? parsed.entries : Array.isArray(parsed) ? parsed : [];
+    const normalized = list.map((item) => {
+      const fullText = String(item.text || '');
+      const lines = fullText.split('\n');
+      let title = '';
+      let body = fullText;
+      if (lines[0] && lines[0].startsWith('# ')) {
+        title = lines[0].slice(2).trim();
+        body = lines.slice(1).join('\n').trim();
+      }
+      return {
+        title,
+        body,
+        mood: null,
+        entryDate: item.creationDate || new Date().toISOString(),
+        tags: Array.isArray(item.tags) ? item.tags : [],
+      };
+    });
+    const result = importNormalizedEntries(req.user.id, [], normalized);
+    return res.json({ ok: true, ...result });
+  } catch {
+    return res.status(400).json({ error: 'Invalid Day One export file.' });
+  }
+});
+
+module.exports = router;

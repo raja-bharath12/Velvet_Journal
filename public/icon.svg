@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="vjGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f05bb5" />
+      <stop offset="48%" stop-color="#9e43f0" />
+      <stop offset="100%" stop-color="#4e46e5" />
+    </linearGradient>
+    <linearGradient id="pageGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96" />
+      <stop offset="100%" stop-color="#ede9fe" stop-opacity="0.88" />
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#vjGrad)" />
+  <path d="M35 30h44c9 0 16 7 16 16v52H48c-7 0-13 5-13 11V30z" fill="#18122b" fill-opacity="0.22" transform="translate(2,3)" />
+  <path d="M36 28h42c8 0 15 7 15 15v50H48c-6.6 0-12 5.4-12 12V28z" fill="url(#pageGrad)" />
+  <path d="M51 48h28M51 62h22M51 76h16" stroke="#7c3aed" stroke-width="5.5" stroke-linecap="round" />
+  <path d="M89 24l3.5 9.5L102 37l-9.5 3.5L89 50l-3.5-9.5L76 37l9.5-3.5z" fill="#fde047" />
+</svg>

@@ -1,0 +1,19 @@
+{
+  "appId": "com.velvetjournal.app",
+  "appName": "Velvet Journal",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#120f1a"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "backgroundColor": "#120f1a",
+      "launchAutoHide": true
+    }
+  }
+}

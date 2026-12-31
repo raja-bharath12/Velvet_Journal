@@ -1,0 +1,337 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ImagePlus, Mic, Plus, SmilePlus } from 'lucide-react';
+import { t } from '../constants';
+import type { Entry, Settings, Tag } from '../types';
+import { MoodIcon } from './MoodIcon';
+import { RichEntryEditor } from './RichEntryEditor';
+
+interface CalendarViewProps {
+  entries: Entry[];
+  tags: Tag[];
+  settings: Settings;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<void>;
+  onCreateEntryForDate: (dateKey: string) => Promise<Entry | null>;
+  onEntryUpdated: (entry: Entry) => void;
+  onEntryDuplicated: (entry: Entry) => void;
+  onEntryRemoved: (id: string) => void;
+  onRefreshAll: () => Promise<void>;
+  onOpenCreateTag: () => void;
+  onPreviewImage: (url: string) => void;
+  onNotify: (msg: string, isError?: boolean) => void;
+}
+
+const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function pad(n: number) {
+  return String(n).padStart(2, '0');
+}
+
+function dateKey(y: number, m0: number, d: number) {
+  return `${y}-${pad(m0 + 1)}-${pad(d)}`;
+}
+
+export const CalendarView: React.FC<CalendarViewProps> = ({
+  entries,
+  tags,
+  settings,
+  onUpdateSettings,
+  onCreateEntryForDate,
+  onEntryUpdated,
+  onEntryDuplicated,
+  onEntryRemoved,
+  onRefreshAll,
+  onOpenCreateTag,
+  onPreviewImage,
+  onNotify,
+}) => {
+  const now = new Date();
+  const [cursorYear, setCursorYear] = useState(now.getFullYear());
+  const [cursorMonth, setCursorMonth] = useState(now.getMonth());
+  const [selectedDay, setSelectedDay] = useState<string>(dateKey(now.getFullYear(), now.getMonth(), now.getDate()));
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const [sortAsc, setSortAsc] = useState(false);
+  const [autoAction, setAutoAction] = useState<'mood' | 'voice' | 'image' | null>(null);
+  const todayStr = dateKey(now.getFullYear(), now.getMonth(), now.getDate());
+
+  const firstDayOffset = useMemo(() => {
+    if (settings.firstDayOfWeek === 'monday') return 1;
+    if (settings.firstDayOfWeek === 'saturday') return 6;
+    return 0;
+  }, [settings.firstDayOfWeek]);
+
+  const orderedWeekdays = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => WEEKDAY_NAMES[(i + firstDayOffset) % 7]),
+    [firstDayOffset]
+  );
+
+  const byDate = useMemo(() => {
+    const map = new Map<string, Entry[]>();
+    for (const e of entries) {
+      const k = e.entryDate.slice(0, 10);
+      const list = map.get(k) || [];
+      list.push(e);
+      map.set(k, list);
+    }
+    return map;
+  }, [entries]);
+
+  const monthCells = useMemo(() => {
+    const first = new Date(cursorYear, cursorMonth, 1);
+    const dim = new Date(cursorYear, cursorMonth + 1, 0).getDate();
+    const lead = (first.getDay() - firstDayOffset + 7) % 7;
+    const cells: Array<{ key: string; day: number; muted: boolean }> = [];
+    const prevDim = new Date(cursorYear, cursorMonth, 0).getDate();
+    for (let i = lead - 1; i >= 0; i--) {
+      const d = prevDim - i;
+      const pm = cursorMonth === 0 ? 11 : cursorMonth - 1;
+      const py = cursorMonth === 0 ? cursorYear - 1 : cursorYear;
+      cells.push({ key: dateKey(py, pm, d), day: d, muted: true });
+    }
+    for (let d = 1; d <= dim; d++) cells.push({ key: dateKey(cursorYear, cursorMonth, d), day: d, muted: false });
+    let nextDay = 1;
+    while (cells.length % 7 !== 0) {
+      const nm = cursorMonth === 11 ? 0 : cursorMonth + 1;
+      const ny = cursorMonth === 11 ? cursorYear + 1 : cursorYear;
+      cells.push({ key: dateKey(ny, nm, nextDay), day: nextDay, muted: true });
+      nextDay += 1;
+    }
+    return cells;
+  }, [cursorYear, cursorMonth, firstDayOffset]);
+
+  const weekCells = useMemo(() => {
+    const base = new Date(`${selectedDay}T00:00:00`);
+    const offset = (base.getDay() - firstDayOffset + 7) % 7;
+    const start = new Date(base);
+    start.setDate(start.getDate() - offset);
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(start);
+      d.setDate(start.getDate() + i);
+      return { key: dateKey(d.getFullYear(), d.getMonth(), d.getDate()), day: d.getDate(), muted: false };
+    });
+  }, [selectedDay, firstDayOffset]);
+
+  const stepMonth = (delta: number) => {
+    if (settings.calendarView === 'year') {
+      setCursorYear((y) => y + delta);
+      return;
+    }
+    if (settings.calendarView === 'week') {
+      const d = new Date(`${selectedDay}T00:00:00`);
+      d.setDate(d.getDate() + delta * 7);
+      setSelectedDay(dateKey(d.getFullYear(), d.getMonth(), d.getDate()));
+      setCursorYear(d.getFullYear());
+      setCursorMonth(d.getMonth());
+      return;
+    }
+    const next = new Date(cursorYear, cursorMonth + delta, 1);
+    setCursorYear(next.getFullYear());
+    setCursorMonth(next.getMonth());
+  };
+
+  const dayEntries = useMemo(() => {
+    const list = [...(byDate.get(selectedDay) || [])];
+    list.sort((a, b) => (sortAsc ? a.entryDate.localeCompare(b.entryDate) : b.entryDate.localeCompare(a.entryDate)));
+    return list;
+  }, [byDate, selectedDay, sortAsc]);
+
+  const activeEntry = entries.find((e) => e.id === selectedEntryId) || null;
+
+  const startQuickEntry = async (action: 'mood' | 'voice' | 'image' | null = null) => {
+    const created = await onCreateEntryForDate(selectedDay);
+    if (created) {
+      setSelectedEntryId(created.id);
+      setAutoAction(action);
+    }
+  };
+
+  return (
+    <div className="main-surface">
+      <div className="main-header">
+        <div className="main-header-left">
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => void startQuickEntry(null)}>
+            <Plus size={15} /> {t(settings.language, 'newEntry')}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            title={sortAsc ? 'Oldest first' : 'Newest first'}
+            onClick={() => setSortAsc((v) => !v)}
+          >
+            {sortAsc ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
+          </button>
+        </div>
+        <div className="main-header-actions">
+          <select
+            className="pd-select"
+            value={settings.calendarView}
+            onChange={(e) => void onUpdateSettings({ calendarView: e.target.value as Settings['calendarView'] })}
+          >
+            <option value="month">Month</option>
+            <option value="week">Week</option>
+            <option value="year">Year</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Calendar Split-View matching screenshot 2 & 3! */}
+      <div className={`split-pane cal-split ${activeEntry ? 'has-mobile-editor' : ''}`}>
+        <div className="cal-sidebar-pane">
+          <div className="cal-mini-header">
+            <button type="button" className="period-chevron" onClick={() => stepMonth(-1)}>
+              <ChevronLeft size={18} />
+            </button>
+            <h2>
+              {settings.calendarView === 'year'
+                ? cursorYear
+                : settings.calendarView === 'week'
+                ? `Week of ${weekCells[0].key.slice(5)} (${cursorYear})`
+                : `${MONTH_NAMES[cursorMonth]} ${cursorYear}`}
+            </h2>
+            <button type="button" className="period-chevron" onClick={() => stepMonth(1)}>
+              <ChevronRight size={18} />
+            </button>
+          </div>
+
+          {settings.calendarView === 'year' ? (
+            <div className="cal-year-mini-list">
+              {MONTH_NAMES.map((mName, mIdx) => {
+                const dim = new Date(cursorYear, mIdx + 1, 0).getDate();
+                return (
+                  <div key={mName} className="cal-mini-month">
+                    <h3>{mName}</h3>
+                    <div className="cal-mini-dots">
+                      {Array.from({ length: dim }, (_, i) => {
+                        const k = dateKey(cursorYear, mIdx, i + 1);
+                        const has = (byDate.get(k)?.length || 0) > 0;
+                        return (
+                          <button
+                            key={k}
+                            type="button"
+                            className={`cal-mini-day ${has ? 'has-entry' : ''}`}
+                            onClick={() => {
+                              setSelectedDay(k);
+                              setCursorMonth(mIdx);
+                              void onUpdateSettings({ calendarView: 'month' });
+                            }}
+                          >
+                            {i + 1}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              <div className="cal-ring-weekdays">
+                {orderedWeekdays.map((wd) => (
+                  <div key={wd}>{wd}</div>
+                ))}
+              </div>
+              <div className="cal-ring-grid">
+                {(settings.calendarView === 'week' ? weekCells : monthCells).map((cell) => {
+                  const list = byDate.get(cell.key) || [];
+                  const moodEntry = list.find((e) => e.mood !== null);
+                  const isSel = cell.key === selectedDay;
+                  return (
+                    <button
+                      key={cell.key}
+                      type="button"
+                      className={`cal-ring-cell ${cell.muted ? 'muted' : ''} ${isSel ? 'selected' : ''} ${cell.key === todayStr ? 'today' : ''}`}
+                      onClick={() => {
+                        setSelectedDay(cell.key);
+                        setSelectedEntryId(null);
+                      }}
+                    >
+                      <span className="cal-ring-num">{cell.day}</span>
+                      <span className={`cal-ring-circle ${list.length > 0 ? 'filled' : ''}`}>
+                        {settings.trackMood && moodEntry?.mood ? (
+                          <MoodIcon mood={moodEntry.mood} styleIndex={settings.moodStyle} size={22} />
+                        ) : list.length > 0 ? (
+                          <span className="cal-count-dot" />
+                        ) : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {/* Day Entry List directly below Calendar */}
+          <div className="cal-day-entries">
+            {dayEntries.length === 0 ? (
+              <p className="settings-desc" style={{ padding: '12px 4px', textAlign: 'center' }}>
+                No entries on {selectedDay}
+              </p>
+            ) : (
+              dayEntries.map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  className={`entry-card ${e.id === selectedEntryId ? 'selected' : ''}`}
+                  onClick={() => setSelectedEntryId(e.id)}
+                >
+                  {settings.trackMood && e.mood && (
+                    <div style={{ marginBottom: 2 }}>
+                      <MoodIcon mood={e.mood} styleIndex={settings.moodStyle} size={20} />
+                    </div>
+                  )}
+                  <p className="entry-card-title">{e.title || 'Untitled entry'}</p>
+                  {e.body && <p className="entry-card-excerpt">{e.body}</p>}
+                  <span className="entry-card-date">{e.entryDate.slice(11, 16)}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Right Pane: Empty Quick Actions OR Full Rich-Text Editor */}
+        {!activeEntry ? (
+          <div className="editor-pane cal-empty-actions">
+            <button type="button" className="btn btn-primary cal-cta-pill" onClick={() => void startQuickEntry(null)}>
+              <Plus size={16} /> New entry
+            </button>
+            <div className="cal-quick-row">
+              <button type="button" className="btn btn-sm" onClick={() => void startQuickEntry('mood')}>
+                <SmilePlus size={15} /> Add mood
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => void startQuickEntry('voice')}>
+                <Mic size={15} /> Voice note
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => void startQuickEntry('image')}>
+                <ImagePlus size={15} /> Add images
+              </button>
+            </div>
+          </div>
+        ) : (
+          <RichEntryEditor
+            entry={activeEntry}
+            tags={tags}
+            settings={settings}
+            isDeleted={false}
+            autoAction={autoAction}
+            onAutoActionHandled={() => setAutoAction(null)}
+            onBack={() => setSelectedEntryId(null)}
+            onEntryUpdated={onEntryUpdated}
+            onEntryDuplicated={(copy) => {
+              onEntryDuplicated(copy);
+              setSelectedEntryId(copy.id);
+            }}
+            onEntryRemoved={(id) => {
+              onEntryRemoved(id);
+              setSelectedEntryId(null);
+            }}
+            onRefreshAll={onRefreshAll}
+            onOpenCreateTag={onOpenCreateTag}
+            onPreviewImage={onPreviewImage}
+            onNotify={onNotify}
+          />
+        )}
+      </div>
+    </div>
+  );
+};

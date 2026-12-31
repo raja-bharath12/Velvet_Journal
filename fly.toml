@@ -1,0 +1,32 @@
+app = "velvet-journal"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  HOST = "0.0.0.0"
+  PORT = "3456"
+  TRUST_PROXY = "true"
+  COOKIE_SECURE = "true"
+  ALLOW_GUEST_MODE = "false"
+  DIARY_DATA_DIR = "/var/lib/velvet-journal/data"
+  DIARY_UPLOADS_DIR = "/var/lib/velvet-journal/uploads"
+
+[mounts]
+  source = "velvet_data"
+  destination = "/var/lib/velvet-journal"
+
+[http_service]
+  internal_port = 3456
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/api/health"

@@ -1,0 +1,21 @@
+services:
+  velvet-journal:
+    build: .
+    container_name: velvet-journal
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3456
+      TRUST_PROXY: "true"
+      DIARY_DATA_DIR: /var/lib/velvet-journal/data
+      DIARY_UPLOADS_DIR: /var/lib/velvet-journal/uploads
+    ports:
+      - "127.0.0.1:3456:3456"
+    volumes:
+      - velvet_data:/var/lib/velvet-journal
+
+volumes:
+  velvet_data:

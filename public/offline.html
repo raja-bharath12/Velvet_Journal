@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#9e43f0" />
+    <title>No Internet Connection — Velvet Journal</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        background: radial-gradient(circle at top right, rgba(158, 67, 240, 0.22), transparent 55%), #120f1a;
+        color: #f6f3fb;
+      }
+      .card {
+        width: 100%;
+        max-width: 440px;
+        background: #1c1727;
+        border: 1px solid rgba(235, 225, 255, 0.12);
+        border-radius: 18px;
+        padding: 32px 28px;
+        text-align: center;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+      }
+      .badge {
+        width: 64px;
+        height: 64px;
+        margin: 0 auto 16px;
+        border-radius: 18px;
+        background: rgba(158, 67, 240, 0.16);
+        border: 1px solid rgba(158, 67, 240, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #c084fc;
+      }
+      h1 { margin: 0 0 8px; font-size: 22px; }
+      p { margin: 0 0 20px; color: #b7aec9; font-size: 14px; line-height: 1.55; }
+      .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 10px 16px;
+        border-radius: 9px;
+        border: 1px solid rgba(235, 225, 255, 0.16);
+        background: #2a233a;
+        color: #f6f3fb;
+        font-size: 13.5px;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .btn:hover { background: #362d4a; }
+      .btn-primary { background: #9e43f0; border-color: #9e43f0; color: #fff; }
+      .btn-primary:hover { background: #b262f8; }
+      .tips {
+        margin-top: 22px;
+        padding-top: 16px;
+        border-top: 1px solid rgba(235, 225, 255, 0.08);
+        font-size: 12px;
+        color: #8f85a6;
+        text-align: left;
+      }
+      .tips ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="badge" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="2" y1="2" x2="22" y2="22"></line>
+          <path d="M8.5 16.5a5 5 0 0 1 7 0"></path>
+          <path d="M2 8.82a15 15 0 0 1 4.17-2.65"></path>
+          <path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"></path>
+          <path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"></path>
+          <path d="M5 13a10 10 0 0 1 5.24-2.76"></path>
+          <line x1="12" y1="20" x2="12.01" y2="20"></line>
+        </svg>
+      </div>
+      <h1>No internet connection</h1>
+      <p>
+        We couldn&apos;t reach the server right now. Check your Wi-Fi or mobile data — or keep writing
+        privately in <strong>Velvet Journal Offline Mode</strong>.
+      </p>
+      <div class="actions">
+        <button type="button" id="vj-retry-btn" class="btn btn-primary">Try again</button>
+        <a class="btn" href="/">Open Offline Journal</a>
+      </div>
+      <div class="tips">
+        <strong>While offline:</strong>
+        <ul>
+          <li>Your diary entries, moods, tags, and voice notes save locally on this device.</li>
+          <li>Live Weather (Open-Meteo), Wikipedia History, and Google Sign-In pause until reconnected.</li>
+        </ul>
+      </div>
+    </main>
+    <script src="/page-actions.js" defer></script>
+  </body>
+</html>

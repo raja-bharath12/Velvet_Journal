@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Velvet Journal</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        background: #120f1a;
+        color: #f3effa;
+        line-height: 1.65;
+        padding: 36px 20px;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        background: #1c1727;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px;
+        padding: 32px;
+      }
+      h1 { margin-top: 0; font-size: 28px; }
+      h2 { font-size: 18px; margin-top: 26px; color: #c084fc; }
+      a { color: #c084fc; }
+      .meta { color: #9c92b3; font-size: 13px; margin-bottom: 24px; }
+      ul { padding-left: 20px; }
+      li { margin-bottom: 6px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy Policy — Velvet Journal</h1>
+      <p class="meta">Effective Date: January 1, 2027 • Version 2.2.0</p>
+
+      <p>
+        <strong>Velvet Journal</strong> is designed around privacy first. We do not sell, rent, advertise
+        against, or share your diary entries, mood logs, photos, or voice notes with third parties.
+      </p>
+
+      <h2>1. Data You Create</h2>
+      <ul>
+        <li><strong>Standalone Android / Offline Mode:</strong> Diary entries, tags, moods, images, and voice notes are stored exclusively on your device.</li>
+        <li><strong>Self-Hosted / Web Server Mode:</strong> Your entries, tags, attachments, settings, and security audit logs are stored in the operator's SQLite database and uploads directory.</li>
+        <li><strong>Security:</strong> Passwords and 4-digit PIN codes are hashed with salted <code>scrypt</code>. Sessions expire automatically and locked diaries block API &amp; media access with HTTP <code>423 Locked</code>.</li>
+      </ul>
+
+      <h2>2. Optional Google Account Sign-In</h2>
+      <p>
+        If you choose to sign in or link a Google account via OAuth 2.0 (PKCE), Velvet Journal requests only
+        minimal identity scopes (<code>openid</code>, <code>email</code>, <code>profile</code>) to verify your
+        Google ID (<code>sub</code>), display email, name, and profile avatar. We do not access Gmail, Drive,
+        Contacts, or Calendar unless you explicitly enable such a feature in the future.
+      </p>
+
+      <h2>3. Optional Live Weather &amp; Historical Events</h2>
+      <ul>
+        <li><strong>Weather (Open-Meteo):</strong> Triggered only when you click <em>Weather</em> or search a city. Sends either your selected city name or approximate coordinates (if geolocation is permitted) to Open-Meteo.</li>
+        <li><strong>Today in History (Wikipedia):</strong> Sends only today's month and day (<code>MM/DD</code>) to Wikipedia's public REST API. No personal diary text is sent.</li>
+      </ul>
+
+      <h2>4. Permissions (Android &amp; Browser)</h2>
+      <ul>
+        <li><strong>Microphone (<code>RECORD_AUDIO</code>):</strong> Used solely when you tap the Voice Note recorder button inside an entry.</li>
+        <li><strong>Location:</strong> Optional and requested only if you ask for live weather without choosing a default city.</li>
+        <li><strong>Notifications:</strong> Optional for daily writing reminders.</li>
+        <li><strong>Android Cloud Backup:</strong> Disabled (<code>android:allowBackup="false"</code>) to prevent unencrypted copies of private entries.</li>
+      </ul>
+
+      <h2>5. Your Control &amp; Data Deletion</h2>
+      <p>
+        You can export your complete diary (<code>TXT</code>, <code>JSON</code>, or <code>ZIP</code> with media)
+        at any time in <strong>Settings → Data</strong>. You can unlink Google, wipe all entries with
+        <strong>Clear all data &amp; start fresh</strong>, or permanently delete your account and uploaded media
+        in <strong>Settings → Profile → Delete account</strong>.
+      </p>
+
+      <h2>6. Contact</h2>
+      <p>
+        For privacy questions regarding a self-hosted instance, contact the administrator running that server.
+        <br /><br />
+        <a href="/">← Back to Velvet Journal</a>
+      </p>
+    </main>
+  </body>
+</html>

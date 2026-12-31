@@ -1,0 +1,10 @@
+# Replace journal.yourdomain.com with your real domain.
+# Caddy provisions and auto-renews Let's Encrypt HTTPS certificates automatically.
+
+journal.yourdomain.com {
+  encode zstd gzip
+  reverse_proxy 127.0.0.1:3456
+  header {
+    -Server
+  }
+}

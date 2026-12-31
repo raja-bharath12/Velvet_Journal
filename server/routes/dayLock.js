@@ -8,6 +8,21 @@ const { isValidDateKey, validateLockPassword, maskEmail } = require('../dayLock'
 const { getMailStatus, isMailConfigured, sendMail } = require('../mailer');
 
 const router = express.Router();
+
+// Must work even if global PIN is already locked so auto-lock / tab-close always clears day & past-edit unlocks!
+router.post('/security/lock-all', requireAuth, (req, res) => {
+  db.prepare(`DELETE FROM session_unlocked_dates WHERE session_id = ?`).run(req.session.id);
+  db.prepare(`UPDATE sessions SET past_edit_unlocked = 0 WHERE id = ?`).run(req.session.id);
+  if (req.user.pin_enabled) {
+    db.prepare(`UPDATE sessions SET is_locked = 1 WHERE id = ?`).run(req.session.id);
+  }
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.slice(0, 40) : 'manual';
+  logAudit(req.user.id, 'LOCK_ALL', reason, req);
+  const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
+  const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
+  return res.json({ ok: true, user: safeUser(updated, session) });
+});
+
 router.use(requireAuth, requireUnlocked);
 
 const forgotLimiter = createRateLimiter({

@@ -39,6 +39,13 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
     setPassword('');
     setConfirmPassword('');
     if (mode !== 'forgot') setResetCode('');
+    return () => {
+      // Never retain typed lock passwords in component memory after close/switch
+      setCurrentPassword('');
+      setPassword('');
+      setConfirmPassword('');
+      setResetCode('');
+    };
   }, [mode, dateKey]);
 
   const label = isPast ? 'Past-Date Edit Password' : 'Day-Lock Password';
@@ -148,6 +155,7 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
           await onSuccess(res.user, `${dateKey || 'Day'} unlocked for this session`);
         }
       } catch (err) {
+        setPassword('');
         setError(err instanceof Error ? err.message : `Incorrect ${label.toLowerCase()}.`);
       } finally {
         setBusy(false);
@@ -220,6 +228,10 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
               type="text"
               inputMode="numeric"
               maxLength={6}
+              autoComplete="one-time-code"
+              data-lpignore="true"
+              data-1p-ignore="true"
+              spellCheck={false}
               className="pd-input"
               placeholder="6-digit email code"
               value={resetCode}
@@ -231,6 +243,13 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
         {mode === 'change' && (
           <input
             type={showPw ? 'text' : 'password'}
+            name="vj-current-lock-secret"
+            autoComplete="new-password"
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-form-type="other"
+            spellCheck={false}
+            autoCapitalize="off"
             className="pd-input"
             placeholder="Current day-lock password"
             value={currentPassword}
@@ -241,11 +260,18 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
         <div className="daylock-pw-wrap">
           <input
             type={showPw ? 'text' : 'password'}
+            name="vj-lock-secret"
+            autoComplete="new-password"
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-form-type="other"
+            spellCheck={false}
+            autoCapitalize="off"
             className="pd-input"
             placeholder={
               mode === 'unlock' || mode === 'disable-date'
-                ? 'Day-lock password'
-                : 'New day-lock password (4–64 chars)'
+                ? label
+                : `New ${label.toLowerCase()} (4–64 chars)`
             }
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -266,6 +292,13 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
         {(mode === 'setup' || mode === 'change' || mode === 'forgot') && (
           <input
             type={showPw ? 'text' : 'password'}
+            name="vj-confirm-lock-secret"
+            autoComplete="new-password"
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-form-type="other"
+            spellCheck={false}
+            autoCapitalize="off"
             className="pd-input"
             placeholder="Confirm new day-lock password"
             value={confirmPassword}

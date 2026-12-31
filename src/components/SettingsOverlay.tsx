@@ -157,6 +157,10 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [googleStatus, setGoogleStatus] = useState<GoogleAuthStatus | null>(null);
   const [mailStatus, setMailStatus] = useState<MailStatus | null>(null);
+  const [autoLockMin, setAutoLockMin] = useState<number>(() => {
+    const raw = Number(localStorage.getItem('vj_autolock_min') ?? '2');
+    return Number.isFinite(raw) && [0, 1, 2, 5, 15].includes(raw) ? raw : 2;
+  });
   const [showGoogleSetup, setShowGoogleSetup] = useState(false);
 
   const importJsonRef = useRef<HTMLInputElement>(null);
@@ -532,6 +536,32 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
               <div className="setting-row">
                 <div className="setting-row-text">
+                  <span className="setting-row-title">Auto-lock when idle or leaving app</span>
+                  <span className="setting-row-desc">
+                    Passwords are never auto-saved. Automatically re-locks PIN, locked days &amp; past-date edit mode on tab close/refresh, backgrounding (&gt;10s), or inactivity.
+                  </span>
+                </div>
+                <select
+                  className="pd-select"
+                  value={autoLockMin}
+                  onChange={(e) => {
+                    const mins = Number(e.target.value);
+                    setAutoLockMin(mins);
+                    localStorage.setItem('vj_autolock_min', String(mins));
+                    window.dispatchEvent(new CustomEvent('vj:autolock-change', { detail: mins }));
+                    onNotify(mins === 0 ? 'Idle auto-lock turned off (tab close still re-locks)' : `Auto-lock set to ${mins} min`);
+                  }}
+                >
+                  <option value={1}>1 min</option>
+                  <option value={2}>2 min</option>
+                  <option value={5}>5 min</option>
+                  <option value={15}>15 min</option>
+                  <option value={0}>Off</option>
+                </select>
+              </div>
+
+              <div className="setting-row">
+                <div className="setting-row-text">
                   <span className="setting-row-title">Windows Hello</span>
                   <span className="setting-row-desc">Biometric availability check (PIN remains required for unlock)</span>
                 </div>
@@ -610,6 +640,10 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                   <h3>Change password</h3>
                   <input
                     type="password"
+                    name="vj-acct-cur-pw"
+                    autoComplete="new-password"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
                     className="pd-input"
                     placeholder="Current password"
                     value={curPw}
@@ -617,6 +651,10 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                   />
                   <input
                     type="password"
+                    name="vj-acct-new-pw"
+                    autoComplete="new-password"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
                     className="pd-input"
                     placeholder="New password (8+ chars, letters & numbers)"
                     value={newPw}

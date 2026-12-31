@@ -220,31 +220,126 @@ export const App: React.FC = () => {
     setOnThisDay(res.entries);
   }, [settings?.showOnThisDay, settings?.moreOnThisDay]);
 
-  const handleLockNow = useCallback(async () => {
-    if (!user?.pinEnabled) return;
-    try {
-      // Allow any pending editor blur/save microtask before locking session
-      (document.activeElement as HTMLElement | null)?.blur?.();
-      await api.lockSession();
-      setSettingsOpen(false);
-      setTagModalOpen(false);
-      setIdeaModalOpen(false);
-      setLightboxUrl(null);
-      setSelectedEntryId(null);
-      setEntries([]);
-      setAllEntriesForCal([]);
-      setGallery([]);
-      setOnThisDay([]);
-      setStats(null);
-      setUser((prev) => (prev ? { ...prev, isLocked: true } : prev));
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not lock diary', true);
-    }
-  }, [user?.pinEnabled, notify]);
-
   const refreshAll = useCallback(async () => {
     await Promise.all([loadTags(), loadEntries(), loadAllForCalendar(), loadGallery(), loadStats(), loadOnThisDay()]);
   }, [loadTags, loadEntries, loadAllForCalendar, loadGallery, loadStats, loadOnThisDay]);
+
+  const [autoLockMin, setAutoLockMin] = useState<number>(() => {
+    const raw = Number(localStorage.getItem('vj_autolock_min') ?? '2');
+    return Number.isFinite(raw) && [0, 1, 2, 5, 15].includes(raw) ? raw : 2;
+  });
+  const lastActivityRef = useRef<number>(Date.now());
+  const hiddenTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onChange = (e: Event) => {
+      const val = Number((e as CustomEvent).detail);
+      if (Number.isFinite(val)) setAutoLockMin(val);
+    };
+    window.addEventListener('vj:autolock-change', onChange);
+    return () => window.removeEventListener('vj:autolock-change', onChange);
+  }, []);
+
+  const handleLockNow = useCallback(
+    async (reason = 'manual') => {
+      const hasAnyLock = Boolean(
+        user?.pinEnabled ||
+          (user?.unlockedDates || []).length > 0 ||
+          user?.pastEditUnlocked
+      );
+      if (!user || !hasAnyLock) return;
+      try {
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        const res = await api.lockAllNow(reason, false);
+        setSettingsOpen(false);
+        setTagModalOpen(false);
+        setIdeaModalOpen(false);
+        setDayLockModal(null);
+        setLightboxUrl(null);
+        setSelectedEntryId(null);
+        if (user.pinEnabled) {
+          setEntries([]);
+          setAllEntriesForCal([]);
+          setGallery([]);
+          setOnThisDay([]);
+          setStats(null);
+        }
+        if (res.user) {
+          setUser(res.user);
+        } else if (user.pinEnabled) {
+          setUser((prev) => (prev ? { ...prev, isLocked: true, unlockedDates: [], pastEditUnlocked: false } : prev));
+        }
+        if (!user.pinEnabled) {
+          await refreshAll();
+        }
+      } catch (err) {
+        if (reason === 'manual') {
+          notify(err instanceof Error ? err.message : 'Could not lock diary', true);
+        }
+      }
+    },
+    [user, notify, refreshAll]
+  );
+
+  // Physical device protection: auto-relock on idle, tab switch/screen lock (>10s), and tab close/reload!
+  useEffect(() => {
+    if (!user) return;
+    const hasUnlockedProtection = Boolean(
+      (user.pinEnabled && !user.isLocked) ||
+        (user.unlockedDates || []).length > 0 ||
+        Boolean(user.pastEditLockEnabled && user.pastEditUnlocked)
+    );
+    if (!hasUnlockedProtection) return;
+
+    lastActivityRef.current = Date.now();
+    const bump = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const events = ['pointerdown', 'keydown', 'scroll', 'touchstart'] as const;
+    events.forEach((ev) => window.addEventListener(ev, bump, { passive: true }));
+
+    const idleInterval =
+      autoLockMin > 0
+        ? window.setInterval(() => {
+            if (Date.now() - lastActivityRef.current >= autoLockMin * 60 * 1000) {
+              void handleLockNow('idle');
+            }
+          }, 5000)
+        : null;
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (hiddenTimerRef.current) window.clearTimeout(hiddenTimerRef.current);
+        hiddenTimerRef.current = window.setTimeout(() => {
+          void handleLockNow('background');
+        }, 10000);
+      } else {
+        if (hiddenTimerRef.current) {
+          window.clearTimeout(hiddenTimerRef.current);
+          hiddenTimerRef.current = null;
+        }
+        bump();
+      }
+    };
+
+    const onPageHide = () => {
+      // Immediately clear unlocked days, past-edit unlocks, and PIN unlock on tab close/refresh!
+      void api.lockAllNow('pagehide', true).catch(() => {});
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, bump));
+      if (idleInterval) window.clearInterval(idleInterval);
+      if (hiddenTimerRef.current) {
+        window.clearTimeout(hiddenTimerRef.current);
+        hiddenTimerRef.current = null;
+      }
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [user, autoLockMin, handleLockNow]);
 
   const handleCreateEntry = useCallback(
     async (opts?: { initialDate?: string; title?: string; body?: string }): Promise<Entry | null> => {
@@ -894,7 +989,7 @@ export const App: React.FC = () => {
           }
         }}
         onOpenDeleteConfirm={() => setPinMode('confirm-delete')}
-        onLockNow={handleLockNow}
+        onLockNow={() => handleLockNow('manual')}
         onSessionsCountChange={setActiveSessions}
         onRefreshData={refreshAll}
         onNotify={notify}

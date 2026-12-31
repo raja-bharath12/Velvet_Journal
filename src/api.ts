@@ -307,6 +307,23 @@ export const api = {
           body: JSON.stringify({ code, newPassword }),
         }),
 
+  lockAllNow: (reason = 'manual', keepalive = false) => {
+    if (useOffline) return offlineApi.lockSession().then(() => ({ ok: true, user: null as User | null }));
+    return fetch(`${getApiBase()}/api/security/lock-all`, {
+      method: 'POST',
+      credentials: 'include',
+      keepalive,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Local-Today': getLocalTodayKey(),
+      },
+      body: JSON.stringify({ reason }),
+    }).then(async (res) => {
+      if (!res.ok) throw new Error(`Lock failed (${res.status})`);
+      return (await res.json()) as { ok: boolean; user: User | null };
+    });
+  },
+
   updateSettings: (payload: Partial<Settings>) =>
     useOffline ? offlineApi.updateSettings(payload) : request<{ settings: Settings }>('/api/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
 

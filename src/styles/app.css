@@ -2567,6 +2567,7 @@ body {
 }
 
 .cal-ring-circle {
+  position: relative;
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -2574,6 +2575,64 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.cal-multi-badge {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.cal-view-tabs {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.cal-view-tab {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+
+.cal-view-tab:hover {
+  color: var(--text-primary);
+}
+
+.cal-view-tab.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.cal-day-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 0 2px;
 }
 
 .cal-ring-circle.filled {

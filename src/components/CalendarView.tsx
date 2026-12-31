@@ -221,15 +221,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </button>
         </div>
         <div className="main-header-actions">
-          <select
-            className="pd-select"
-            value={settings.calendarView}
-            onChange={(e) => void onUpdateSettings({ calendarView: e.target.value as Settings['calendarView'] })}
-          >
-            <option value="month">Month</option>
-            <option value="week">Week</option>
-            <option value="year">Year</option>
-          </select>
+          <div className="cal-view-tabs" role="tablist" aria-label="Calendar view">
+            {(['month', 'week', 'year'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={settings.calendarView === v}
+                className={`cal-view-tab ${settings.calendarView === v ? 'active' : ''}`}
+                onClick={() => void onUpdateSettings({ calendarView: v })}
+              >
+                {v === 'month' ? 'Month' : v === 'week' ? 'Week' : 'Year'}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -332,6 +337,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         ) : list.length > 0 ? (
                           <span className="cal-count-dot" />
                         ) : null}
+                        {list.length > 1 && (
+                          <span className="cal-multi-badge" title={`${list.length} entries on ${cell.key}`}>
+                            {list.length > 9 ? '9+' : list.length}
+                          </span>
+                        )}
                       </span>
                     </button>
                   );
@@ -383,28 +393,46 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   {dayEntries.length > 0 ? `${dayEntries.length} hidden ${dayEntries.length === 1 ? 'entry' : 'entries'} — tap to unlock` : 'Tap to unlock this date'}
                 </p>
               </button>
-            ) : dayEntries.length === 0 ? (
-              <p className="settings-desc" style={{ padding: '12px 4px', textAlign: 'center' }}>
-                No entries on {selectedDay}
-              </p>
             ) : (
-              dayEntries.map((e) => (
-                <button
-                  key={e.id}
-                  type="button"
-                  className={`entry-card ${e.id === selectedEntryId ? 'selected' : ''}`}
-                  onClick={() => setSelectedEntryId(e.id)}
-                >
-                  {settings.trackMood && e.mood && (
-                    <div style={{ marginBottom: 2 }}>
-                      <MoodIcon mood={e.mood} styleIndex={settings.moodStyle} size={20} />
-                    </div>
+              <>
+                <div className="cal-day-list-head">
+                  <span>
+                    {dayEntries.length} {dayEntries.length === 1 ? 'entry' : 'entries'}
+                  </span>
+                  {!isSelectedDayFuture && !isSelectedDayPastReadOnly && (
+                    <button
+                      type="button"
+                      className="daylock-link-btn"
+                      onClick={() => void startQuickEntry(null)}
+                    >
+                      + Add entry
+                    </button>
                   )}
-                  <p className="entry-card-title">{e.title || 'Untitled entry'}</p>
-                  {e.body && <p className="entry-card-excerpt">{e.body}</p>}
-                  <span className="entry-card-date">{entryLocalTimeLabel(e.entryDate)}</span>
-                </button>
-              ))
+                </div>
+                {dayEntries.length === 0 ? (
+                  <p className="settings-desc" style={{ padding: '8px 4px', textAlign: 'center' }}>
+                    No entries on {selectedDay}
+                  </p>
+                ) : (
+                  dayEntries.map((e) => (
+                    <button
+                      key={e.id}
+                      type="button"
+                      className={`entry-card ${e.id === selectedEntryId ? 'selected' : ''}`}
+                      onClick={() => setSelectedEntryId(e.id)}
+                    >
+                      {settings.trackMood && e.mood && (
+                        <div style={{ marginBottom: 2 }}>
+                          <MoodIcon mood={e.mood} styleIndex={settings.moodStyle} size={20} />
+                        </div>
+                      )}
+                      <p className="entry-card-title">{e.title || 'Untitled entry'}</p>
+                      {e.body && <p className="entry-card-excerpt">{e.body}</p>}
+                      <span className="entry-card-date">{entryLocalTimeLabel(e.entryDate)}</span>
+                    </button>
+                  ))
+                )}
+              </>
             )}
           </div>
         </div>

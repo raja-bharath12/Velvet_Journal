@@ -192,6 +192,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const activeEntry = entries.find((e) => e.id === selectedEntryId) || null;
 
   const startQuickEntry = async (action: 'mood' | 'voice' | 'image' | null = null) => {
+    if (isSelectedDayFuture) {
+      onNotify('Future dates cannot be edited until that day arrives.', true);
+      return;
+    }
+    if (isSelectedDayCurrentlyLocked) {
+      onNotify(`Unlock ${selectedDay} first to add another entry on this date.`);
+      onUnlockDay(selectedDay);
+      return;
+    }
+    if (isSelectedDayPastReadOnly) {
+      onNotify(`Unlock past-date editing to add an entry on ${selectedDay}.`);
+      onUnlockPastEdit();
+      return;
+    }
     const created = await onCreateEntryForDate(selectedDay);
     if (created) {
       setSelectedEntryId(created.id);
@@ -203,14 +217,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     <div className="main-surface">
       <div className="main-header">
         <div className="main-header-left">
-          <button
-            type="button"
-            className="btn btn-sm btn-primary"
-            disabled={isSelectedDayFuture || isSelectedDayCurrentlyLocked || isSelectedDayPastReadOnly}
-            onClick={() => void startQuickEntry(null)}
-          >
-            <Plus size={15} /> {t(settings.language, 'newEntry')}
-          </button>
+          <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>
+            {selectedDay}
+          </span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            {dayEntries.length} {dayEntries.length === 1 ? 'entry' : 'entries'}
+          </span>
           <button
             type="button"
             className="icon-btn"
@@ -220,7 +232,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             {sortAsc ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
           </button>
         </div>
-        <div className="main-header-actions">
+        <div className="main-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={isSelectedDayFuture}
+            title={`Add a new entry on ${selectedDay}`}
+            onClick={() => void startQuickEntry(null)}
+          >
+            <Plus size={15} /> {t(settings.language, 'newEntry')}
+          </button>
           <div className="cal-view-tabs" role="tablist" aria-label="Calendar view">
             {(['month', 'week', 'year'] as const).map((v) => (
               <button

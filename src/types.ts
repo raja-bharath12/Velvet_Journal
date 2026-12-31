@@ -11,6 +11,8 @@ export interface User {
   googlePicture?: string | null;
   pinEnabled: boolean;
   dayLockEnabled?: boolean;
+  pastEditLockEnabled?: boolean;
+  pastEditUnlocked?: boolean;
   lockedDates?: string[];
   unlockedDates?: string[];
   webauthnEnabled: boolean;

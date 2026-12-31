@@ -36,23 +36,32 @@ function getApiBase(): string {
   return '';
 }
 
+function getLocalTodayKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${getApiBase()}${url}`, {
     credentials: 'include',
     ...init,
     headers: {
+      'X-Local-Today': getLocalTodayKey(),
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(init?.headers || {}),
     },
   });
   if (!res.ok) {
-    if (res.status === 423 && onLockedHandler) onLockedHandler();
     let msg = `Request failed (${res.status})`;
+    let data: { error?: string; locked?: boolean; dayLocked?: boolean; pastEditLocked?: boolean } | null = null;
     try {
-      const data = await res.json();
+      data = await res.json();
       if (data?.error) msg = data.error;
     } catch {
       // ignore non-json error body
+    }
+    if (res.status === 423 && onLockedHandler && !data?.dayLocked && !data?.pastEditLocked) {
+      onLockedHandler();
     }
     throw new Error(msg);
   }
@@ -248,6 +257,52 @@ export const api = {
     useOffline
       ? Promise.reject(new Error('Email recovery requires the online server.'))
       : request<{ ok: boolean; user: User }>('/api/security/day-lock/reset', {
+          method: 'POST',
+          body: JSON.stringify({ code, newPassword }),
+        }),
+
+  setPastEditPassword: (newPassword: string, currentPassword = '') =>
+    useOffline
+      ? Promise.reject(new Error('Past-date edit lock requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/past-edit/password', {
+          method: 'POST',
+          body: JSON.stringify({ newPassword, currentPassword }),
+        }),
+
+  disablePastEditLock: (currentPassword: string) =>
+    useOffline
+      ? Promise.reject(new Error('Past-date edit lock requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/past-edit/disable', {
+          method: 'POST',
+          body: JSON.stringify({ currentPassword }),
+        }),
+
+  unlockPastEdit: (password: string) =>
+    useOffline
+      ? Promise.reject(new Error('Past-date edit lock requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/past-edit/unlock', {
+          method: 'POST',
+          body: JSON.stringify({ password }),
+        }),
+
+  relockPastEdit: () =>
+    useOffline
+      ? Promise.reject(new Error('Past-date edit lock requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/past-edit/relock', {
+          method: 'POST',
+        }),
+
+  forgotPastEditPassword: () =>
+    useOffline
+      ? Promise.reject(new Error('Email recovery requires the online server.'))
+      : request<{ ok: boolean; maskedEmail: string; expiresInSec: number }>('/api/security/past-edit/forgot', {
+          method: 'POST',
+        }),
+
+  resetPastEditPassword: (code: string, newPassword: string) =>
+    useOffline
+      ? Promise.reject(new Error('Email recovery requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/past-edit/reset', {
           method: 'POST',
           body: JSON.stringify({ code, newPassword }),
         }),

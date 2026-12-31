@@ -2851,3 +2851,20 @@ body {
 .daylock-link-btn:hover {
   text-decoration: underline;
 }
+
+/* Future-Date Lock (unclickable until the day arrives) */
+.cal-ring-cell.future-day,
+.cal-mini-day.future-day {
+  opacity: 0.28;
+  cursor: not-allowed;
+  pointer-events: auto;
+}
+
+.cal-ring-cell.future-day .cal-ring-circle {
+  border-style: dashed;
+}
+
+.cal-ring-cell.future-day:hover,
+.cal-mini-day.future-day:hover {
+  background: transparent;
+}

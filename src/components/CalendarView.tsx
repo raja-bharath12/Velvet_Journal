@@ -11,6 +11,8 @@ interface CalendarViewProps {
   settings: Settings;
   lockedDates: string[];
   unlockedDates: string[];
+  pastEditLockEnabled: boolean;
+  pastEditUnlocked: boolean;
   onUpdateSettings: (patch: Partial<Settings>) => Promise<void>;
   onCreateEntryForDate: (dateKey: string) => Promise<Entry | null>;
   onLockDay: (dateKey: string) => Promise<void>;
@@ -18,6 +20,7 @@ interface CalendarViewProps {
   onRelockDay: (dateKey: string) => Promise<void>;
   onRemoveDayLock: (dateKey: string) => Promise<void>;
   onForgotDayLock: () => void;
+  onUnlockPastEdit: () => void;
   onEntryUpdated: (entry: Entry) => void;
   onEntryDuplicated: (entry: Entry) => void;
   onEntryRemoved: (id: string) => void;
@@ -62,6 +65,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   settings,
   lockedDates,
   unlockedDates,
+  pastEditLockEnabled,
+  pastEditUnlocked,
   onUpdateSettings,
   onCreateEntryForDate,
   onLockDay,
@@ -69,6 +74,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onRelockDay,
   onRemoveDayLock,
   onForgotDayLock,
+  onUnlockPastEdit,
   onEntryUpdated,
   onEntryDuplicated,
   onEntryRemoved,
@@ -90,6 +96,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const isSelectedDayInLockedList = lockedSet.has(selectedDay);
   const isSelectedDayCurrentlyLocked = isSelectedDayInLockedList && !unlockedSet.has(selectedDay);
   const isSelectedDayUnlockedSession = isSelectedDayInLockedList && unlockedSet.has(selectedDay);
+  const isSelectedDayFuture = selectedDay > todayStr;
+  const isSelectedDayPast = selectedDay < todayStr;
+  const isSelectedDayPastReadOnly = isSelectedDayPast && pastEditLockEnabled && !pastEditUnlocked;
+  const canStepForward =
+    settings.calendarView === 'year'
+      ? cursorYear < now.getFullYear()
+      : cursorYear < now.getFullYear() || (cursorYear === now.getFullYear() && cursorMonth < now.getMonth());
 
   const firstDayOffset = useMemo(() => {
     if (settings.firstDayOfWeek === 'monday') return 1;
@@ -150,18 +163,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const stepMonth = (delta: number) => {
     if (settings.calendarView === 'year') {
+      if (delta > 0 && cursorYear >= now.getFullYear()) return;
       setCursorYear((y) => y + delta);
       return;
     }
     if (settings.calendarView === 'week') {
       const d = new Date(`${selectedDay}T00:00:00`);
       d.setDate(d.getDate() + delta * 7);
-      setSelectedDay(dateKey(d.getFullYear(), d.getMonth(), d.getDate()));
+      const targetKey = dateKey(d.getFullYear(), d.getMonth(), d.getDate());
+      if (delta > 0 && targetKey > todayStr) return;
+      setSelectedDay(targetKey);
       setCursorYear(d.getFullYear());
       setCursorMonth(d.getMonth());
       return;
     }
     const next = new Date(cursorYear, cursorMonth + delta, 1);
+    if (delta > 0 && (next.getFullYear() > now.getFullYear() || (next.getFullYear() === now.getFullYear() && next.getMonth() > now.getMonth()))) return;
     setCursorYear(next.getFullYear());
     setCursorMonth(next.getMonth());
   };
@@ -186,7 +203,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     <div className="main-surface">
       <div className="main-header">
         <div className="main-header-left">
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => void startQuickEntry(null)}>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={isSelectedDayFuture || isSelectedDayCurrentlyLocked || isSelectedDayPastReadOnly}
+            onClick={() => void startQuickEntry(null)}
+          >
             <Plus size={15} /> {t(settings.language, 'newEntry')}
           </button>
           <button
@@ -225,7 +247,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 ? `Week of ${weekCells[0].key.slice(5)} (${cursorYear})`
                 : `${MONTH_NAMES[cursorMonth]} ${cursorYear}`}
             </h2>
-            <button type="button" className="period-chevron" onClick={() => stepMonth(1)}>
+            <button type="button" className="period-chevron" disabled={!canStepForward} onClick={() => stepMonth(1)}>
               <ChevronRight size={18} />
             </button>
           </div>
@@ -240,13 +262,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     <div className="cal-mini-dots">
                       {Array.from({ length: dim }, (_, i) => {
                         const k = dateKey(cursorYear, mIdx, i + 1);
+                        const isFut = k > todayStr;
                         const has = (byDate.get(k)?.length || 0) > 0;
                         return (
                           <button
                             key={k}
                             type="button"
-                            className={`cal-mini-day ${has ? 'has-entry' : ''}`}
+                            disabled={isFut}
+                            className={`cal-mini-day ${has ? 'has-entry' : ''} ${isFut ? 'future-day' : ''}`}
+                            title={isFut ? 'Future date — unavailable until that day arrives' : k}
                             onClick={() => {
+                              if (isFut) return;
                               setSelectedDay(k);
                               setCursorMonth(mIdx);
                               void onUpdateSettings({ calendarView: 'month' });
@@ -271,16 +297,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <div className="cal-ring-grid">
                 {(settings.calendarView === 'week' ? weekCells : monthCells).map((cell) => {
                   const list = byDate.get(cell.key) || [];
-                  const isDayLocked = lockedSet.has(cell.key) && !unlockedSet.has(cell.key);
-                  const isDaySessionUnlocked = lockedSet.has(cell.key) && unlockedSet.has(cell.key);
+                  const isFuture = cell.key > todayStr;
+                  const isDayLocked = !isFuture && lockedSet.has(cell.key) && !unlockedSet.has(cell.key);
+                  const isDaySessionUnlocked = !isFuture && lockedSet.has(cell.key) && unlockedSet.has(cell.key);
                   const moodEntry = isDayLocked ? null : list.find((e) => e.mood !== null);
                   const isSel = cell.key === selectedDay;
                   return (
                     <button
                       key={cell.key}
                       type="button"
-                      className={`cal-ring-cell ${cell.muted ? 'muted' : ''} ${isSel ? 'selected' : ''} ${cell.key === todayStr ? 'today' : ''} ${isDayLocked ? 'day-locked' : ''}`}
+                      disabled={isFuture}
+                      title={isFuture ? 'Future date — unavailable until that day arrives' : undefined}
+                      className={`cal-ring-cell ${cell.muted ? 'muted' : ''} ${isSel ? 'selected' : ''} ${cell.key === todayStr ? 'today' : ''} ${isDayLocked ? 'day-locked' : ''} ${isFuture ? 'future-day' : ''}`}
                       onClick={() => {
+                        if (isFuture) return;
                         setSelectedDay(cell.key);
                         if (lockedSet.has(cell.key) && !unlockedSet.has(cell.key)) {
                           setSelectedEntryId(null);
@@ -405,20 +435,35 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         ) : !activeEntry ? (
           <div className="editor-pane cal-empty-actions">
-            <button type="button" className="btn btn-primary cal-cta-pill" onClick={() => void startQuickEntry(null)}>
-              <Plus size={16} /> New entry
-            </button>
-            <div className="cal-quick-row">
-              <button type="button" className="btn btn-sm" onClick={() => void startQuickEntry('mood')}>
-                <SmilePlus size={15} /> Add mood
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => void startQuickEntry('voice')}>
-                <Mic size={15} /> Voice note
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => void startQuickEntry('image')}>
-                <ImagePlus size={15} /> Add images
-              </button>
-            </div>
+            {isSelectedDayPastReadOnly ? (
+              <div className="locked-day-panel">
+                <div className="locked-day-icon">
+                  <Lock size={30} />
+                </div>
+                <h2>Past date ({selectedDay})</h2>
+                <p className="settings-desc">No entries recorded on this day. Unlock past-date editing to add one.</p>
+                <button type="button" className="btn btn-primary" onClick={onUnlockPastEdit}>
+                  <Unlock size={15} /> Unlock past-date editing
+                </button>
+              </div>
+            ) : (
+              <>
+                <button type="button" className="btn btn-primary cal-cta-pill" disabled={isSelectedDayFuture} onClick={() => void startQuickEntry(null)}>
+                  <Plus size={16} /> New entry
+                </button>
+                <div className="cal-quick-row">
+                  <button type="button" className="btn btn-sm" disabled={isSelectedDayFuture} onClick={() => void startQuickEntry('mood')}>
+                    <SmilePlus size={15} /> Add mood
+                  </button>
+                  <button type="button" className="btn btn-sm" disabled={isSelectedDayFuture} onClick={() => void startQuickEntry('voice')}>
+                    <Mic size={15} /> Voice note
+                  </button>
+                  <button type="button" className="btn btn-sm" disabled={isSelectedDayFuture} onClick={() => void startQuickEntry('image')}>
+                    <ImagePlus size={15} /> Add images
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <RichEntryEditor
@@ -426,6 +471,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             tags={tags}
             settings={settings}
             isDeleted={false}
+            isReadOnlyPast={isSelectedDayPastReadOnly}
+            onUnlockPastEdit={onUnlockPastEdit}
             autoAction={autoAction}
             onAutoActionHandled={() => setAutoAction(null)}
             onBack={() => setSelectedEntryId(null)}

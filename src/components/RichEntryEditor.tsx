@@ -47,6 +47,8 @@ interface RichEntryEditorProps {
   tags: Tag[];
   settings: Settings;
   isDeleted: boolean;
+  isReadOnlyPast?: boolean;
+  onUnlockPastEdit?: () => void;
   autoAction?: 'mood' | 'voice' | 'image' | null;
   onAutoActionHandled?: () => void;
   onBack: () => void;
@@ -93,6 +95,8 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   tags,
   settings,
   isDeleted,
+  isReadOnlyPast = false,
+  onUnlockPastEdit,
   autoAction,
   onAutoActionHandled,
   onBack,
@@ -136,13 +140,20 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   const titleRef = useRef<string>(entry.title);
   const rootPaneRef = useRef<HTMLDivElement>(null);
 
+  const readOnly = isDeleted || isReadOnlyPast;
+  const maxLocalDatetime = (() => {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T23:59`;
+  })();
+
   const flushPendingSave = () => {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     const pending = pendingPatchRef.current;
-    if (pending && !isDeleted) {
+    if (pending && !readOnly) {
       pendingPatchRef.current = null;
       void api
         .updateEntry(pending.id, pending.patch)
@@ -196,7 +207,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   }, [settings.rtlText]);
 
   useEffect(() => {
-    if (!autoAction || isDeleted) return;
+    if (!autoAction || readOnly) return;
     if (autoAction === 'mood') setMoodOpen(true);
     if (autoAction === 'image') fileInputRef.current?.click();
     if (autoAction === 'voice') void startRecording();
@@ -214,7 +225,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   }, []);
 
   const scheduleAutoSave = (patch: Partial<{ title: string; body: string; bodyHtml: string; entryDate: string }>) => {
-    if (isDeleted) return;
+    if (readOnly) return;
     const targetId = entry.id;
     pendingPatchRef.current = {
       id: targetId,
@@ -245,14 +256,14 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   };
 
   const exec = (cmd: string, val?: string) => {
-    if (isDeleted || !editorRef.current) return;
+    if (readOnly || !editorRef.current) return;
     editorRef.current.focus();
     document.execCommand(cmd, false, val);
     handleEditorInput();
   };
 
   const insertChecklistItem = () => {
-    if (isDeleted || !editorRef.current) return;
+    if (readOnly || !editorRef.current) return;
     editorRef.current.focus();
     document.execCommand(
       'insertHTML',
@@ -279,7 +290,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   const handleInstantPatch = async (
     patch: Partial<{ mood: number | null; weather: Entry['weather']; isPinned: boolean; isFavorite: boolean; tagIds: string[] }>
   ) => {
-    if (isDeleted) return;
+    if (readOnly) return;
     try {
       const res = await api.updateEntry(entry.id, patch);
       onEntryUpdated(res.entry);
@@ -289,7 +300,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   };
 
   const handleAttachLiveWeather = async () => {
-    if (isDeleted || fetchingWeather) return;
+    if (readOnly || fetchingWeather) return;
     setFetchingWeather(true);
     try {
       const savedCityRaw = localStorage.getItem('vj_default_city');
@@ -335,7 +346,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   };
 
   const handleUploadFiles = async (files: File[]) => {
-    if (!files.length || isDeleted) return;
+    if (!files.length || readOnly) return;
     setUploading(true);
     try {
       const res = await api.uploadAttachments(entry.id, files);
@@ -475,6 +486,17 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
         </div>
       )}
 
+      {isReadOnlyPast && !isDeleted && (
+        <div className="trash-banner" style={{ borderColor: 'rgba(158, 67, 240, 0.35)', background: 'rgba(158, 67, 240, 0.12)' }}>
+          <span>Past entry — Read-only review mode.</span>
+          {onUnlockPastEdit && (
+            <button type="button" className="btn btn-sm btn-primary" onClick={onUnlockPastEdit}>
+              Unlock editing
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Full Rich-Text Formatting & Voice Note Toolbar (NO Submit button!) */}
       <div className="rich-toolbar">
         <div className="rich-toolbar-scroll">
@@ -482,7 +504,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
             <ArrowLeft size={15} />
           </button>
 
-          {!isDeleted && (
+          {!readOnly && (
             <>
               <span className={`tb-status ${saveState === 'saving' ? 'saving' : ''}`} title={saveState === 'saving' ? t(lang, 'saving') : t(lang, 'saved')}>
                 <Check size={15} />
@@ -643,11 +665,18 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                       type="datetime-local"
                       className="editor-date-input"
                       style={{ width: '100%' }}
+                      max={maxLocalDatetime}
                       value={entryDate}
                       onChange={(e) => {
                         const next = e.target.value;
+                        if (!next) return;
+                        const todayKey = maxLocalDatetime.slice(0, 10);
+                        if (next.slice(0, 10) > todayKey) {
+                          onNotify('Future dates cannot be selected until that day arrives.', true);
+                          return;
+                        }
                         setEntryDate(next);
-                        if (next) scheduleAutoSave({ entryDate: `${next}:00` });
+                        scheduleAutoSave({ entryDate: `${next}:00` });
                       }}
                     />
                     <button type="button" className="tag-popover-item" onClick={() => { window.print(); setMoreOpen(false); }}>
@@ -695,7 +724,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                 <button
                   type="button"
                   className="mood-trigger-btn"
-                  disabled={isDeleted}
+                  disabled={readOnly}
                   title="Pick mood"
                   onClick={() => {
                     setMoodOpen((v) => !v);
@@ -735,7 +764,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
               type="text"
               className="editor-title-input"
               placeholder="Entry title"
-              readOnly={isDeleted}
+              readOnly={readOnly}
               spellCheck={settings.checkSpelling}
               style={{
                 fontFamily: fontStack,
@@ -764,14 +793,14 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                   type="button"
                   className="tag-chip"
                   style={{ background: tg.color }}
-                  disabled={isDeleted}
+                  disabled={readOnly}
                   onClick={() => handleToggleTag(tg.id)}
                   title="Remove tag"
                 >
-                  {tg.name} {!isDeleted && <X size={11} />}
+                  {tg.name} {!readOnly && <X size={11} />}
                 </button>
               ))}
-              {!isDeleted && (
+              {!readOnly && (
                 <>
                   <button
                     type="button"
@@ -816,7 +845,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                 <button
                   type="button"
                   className="weather-chip"
-                  disabled={isDeleted}
+                  disabled={readOnly}
                   title="Click to remove weather snapshot"
                   onClick={() => void handleInstantPatch({ weather: null })}
                 >
@@ -824,10 +853,10 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                   <span>{entry.weather.tempC}°C</span>
                   <span>{entry.weather.label}</span>
                   {entry.weather.city && <span className="weather-chip-city">• {entry.weather.city}</span>}
-                  {!isDeleted && <X size={11} />}
+                  {!readOnly && <X size={11} />}
                 </button>
               ) : (
-                !isDeleted && (
+                !readOnly && (
                   <button
                     type="button"
                     className="tag-dropdown-pill"
@@ -850,7 +879,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                   <Volume2 size={16} style={{ color: 'var(--accent)', flexShrink: 0 }} />
                   <span className="voice-note-name">{aud.originalName}</span>
                   <audio controls src={aud.url} preload="metadata" />
-                  {!isDeleted && (
+                  {!readOnly && (
                     <button
                       type="button"
                       className="icon-btn danger"
@@ -870,7 +899,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
           <div
             ref={editorRef}
             className="rich-body-editor"
-            contentEditable={!isDeleted}
+            contentEditable={!readOnly}
             suppressContentEditableWarning
             spellCheck={settings.checkSpelling}
             data-placeholder="Write your thoughts… (rich formatting & auto-save built in)"
@@ -897,7 +926,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
               {imageAtts.map((att) => (
                 <div key={att.id} className="editor-att-card">
                   <img src={att.url} alt={att.originalName} onClick={() => onPreviewImage(att.url)} />
-                  {!isDeleted && (
+                  {!readOnly && (
                     <button type="button" className="editor-att-remove" onClick={() => void handleRemoveAttachment(att.id)}>
                       <X size={13} />
                     </button>

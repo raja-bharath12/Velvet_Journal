@@ -61,6 +61,12 @@ interface SettingsOverlayProps {
   onOpenDayLockChange: () => void;
   onOpenDayLockForgot: () => void;
   onRelockAllDays: () => Promise<void>;
+  onOpenPastEditSetup: () => void;
+  onOpenPastEditChange: () => void;
+  onOpenPastEditUnlock: () => void;
+  onOpenPastEditDisable: () => void;
+  onOpenPastEditForgot: () => void;
+  onRelockPastEdit: () => Promise<void>;
   onOpenDeleteConfirm: () => void;
   onLockNow: () => Promise<void>;
   onSessionsCountChange: (cnt: number) => void;
@@ -109,6 +115,12 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   onOpenDayLockChange,
   onOpenDayLockForgot,
   onRelockAllDays,
+  onOpenPastEditSetup,
+  onOpenPastEditChange,
+  onOpenPastEditUnlock,
+  onOpenPastEditDisable,
+  onOpenPastEditForgot,
+  onRelockPastEdit,
   onOpenDeleteConfirm,
   onLockNow,
   onSessionsCountChange,
@@ -475,6 +487,48 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     : 'Email recovery not configured yet. Add Gmail App Password (SMTP_HOST, SMTP_USER, SMTP_PASS) or RESEND_API_KEY to .env on the server.'}
                 </p>
               )}
+
+              <div className="settings-divider" />
+              <div className="setting-row">
+                <div className="setting-row-text">
+                  <span className="setting-row-title">Past-Date Edit Lock</span>
+                  <span className="setting-row-desc">
+                    {user.pastEditLockEnabled
+                      ? user.pastEditUnlocked
+                        ? 'Past dates are currently unlocked for editing in this session.'
+                        : 'Past entries are read-only review. Future dates are always locked until they arrive.'
+                      : 'Keep past dates readable while protecting edits with an individual password. Future dates are always locked.'}
+                  </span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {!user.pastEditLockEnabled ? (
+                  <button type="button" className="btn btn-sm btn-primary" onClick={onOpenPastEditSetup}>
+                    <Lock size={13} /> Enable &amp; set edit password
+                  </button>
+                ) : (
+                  <>
+                    {user.pastEditUnlocked ? (
+                      <button type="button" className="btn btn-sm" onClick={() => void onRelockPastEdit()}>
+                        <Lock size={13} /> Lock past edits
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-sm btn-primary" onClick={onOpenPastEditUnlock}>
+                        Unlock past edits
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-sm" onClick={onOpenPastEditChange}>
+                      Change edit password
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={onOpenPastEditForgot}>
+                      Reset via email
+                    </button>
+                    <button type="button" className="btn btn-sm btn-danger" onClick={onOpenPastEditDisable}>
+                      Turn off
+                    </button>
+                  </>
+                )}
+              </div>
 
               <div className="setting-row">
                 <div className="setting-row-text">

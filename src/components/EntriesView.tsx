@@ -13,6 +13,9 @@ interface EntriesViewProps {
   onThisDay: Entry[];
   tags: Tag[];
   settings: Settings;
+  pastEditLockEnabled?: boolean;
+  pastEditUnlocked?: boolean;
+  onUnlockPastEdit?: () => void;
   selectedEntryId: string | null;
   onSelectEntry: (id: string | null) => void;
   onCreateEntry: (opts?: { initialDate?: string; title?: string; body?: string }) => Promise<void>;
@@ -47,6 +50,9 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   onThisDay,
   tags,
   settings,
+  pastEditLockEnabled = false,
+  pastEditUnlocked = false,
+  onUnlockPastEdit,
   selectedEntryId,
   onSelectEntry,
   onCreateEntry,
@@ -317,6 +323,12 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
             tags={tags}
             settings={settings}
             isDeleted={mode === 'deleted'}
+            isReadOnlyPast={(() => {
+              const nowD = new Date();
+              const todayK = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}`;
+              return Boolean(pastEditLockEnabled && !pastEditUnlocked && selected.entryDate.slice(0, 10) < todayK);
+            })()}
+            onUnlockPastEdit={onUnlockPastEdit}
             onBack={() => onSelectEntry(null)}
             onEntryUpdated={onEntryUpdated}
             onEntryDuplicated={onEntryDuplicated}

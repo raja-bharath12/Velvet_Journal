@@ -77,7 +77,11 @@ export const App: React.FC = () => {
   const [attachTagToEntryId, setAttachTagToEntryId] = useState<string | null>(null);
   const [ideaModalOpen, setIdeaModalOpen] = useState(false);
   const [pinMode, setPinMode] = useState<'setup' | 'change-current' | 'change-new' | 'disable' | 'confirm-delete' | null>(null);
-  const [dayLockModal, setDayLockModal] = useState<{ mode: DayLockModalMode; dateKey?: string | null } | null>(null);
+  const [dayLockModal, setDayLockModal] = useState<{
+    scope?: 'day_lock' | 'past_edit';
+    mode: DayLockModalMode;
+    dateKey?: string | null;
+  } | null>(null);
   const [pendingCurrentPin, setPendingCurrentPin] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -628,6 +632,9 @@ export const App: React.FC = () => {
             onThisDay={onThisDay}
             tags={tags}
             settings={settings}
+            pastEditLockEnabled={Boolean(user.pastEditLockEnabled)}
+            pastEditUnlocked={Boolean(user.pastEditUnlocked)}
+            onUnlockPastEdit={() => setDayLockModal({ scope: 'past_edit', mode: 'unlock' })}
             selectedEntryId={selectedEntryId}
             onSelectEntry={setSelectedEntryId}
             onCreateEntry={async (opts) => {
@@ -661,6 +668,8 @@ export const App: React.FC = () => {
             settings={settings}
             lockedDates={user.lockedDates || []}
             unlockedDates={user.unlockedDates || []}
+            pastEditLockEnabled={Boolean(user.pastEditLockEnabled)}
+            pastEditUnlocked={Boolean(user.pastEditUnlocked)}
             onUpdateSettings={handleUpdateSettings}
             onCreateEntryForDate={async (dateKey) => handleCreateEntry({ initialDate: dateKey })}
             onLockDay={async (dk) => {
@@ -703,7 +712,8 @@ export const App: React.FC = () => {
                 setDayLockModal({ mode: 'disable-date', dateKey: dk });
               }
             }}
-            onForgotDayLock={() => setDayLockModal({ mode: 'forgot' })}
+            onForgotDayLock={() => setDayLockModal({ scope: 'day_lock', mode: 'forgot' })}
+            onUnlockPastEdit={() => setDayLockModal({ scope: 'past_edit', mode: 'unlock' })}
             onEntryUpdated={handleEntryUpdated}
             onEntryDuplicated={handleEntryDuplicated}
             onEntryRemoved={handleEntryRemoved}
@@ -856,9 +866,9 @@ export const App: React.FC = () => {
           setPinMode('change-current');
         }}
         onOpenPinDisable={() => setPinMode('disable')}
-        onOpenDayLockSetup={() => setDayLockModal({ mode: 'setup' })}
-        onOpenDayLockChange={() => setDayLockModal({ mode: 'change' })}
-        onOpenDayLockForgot={() => setDayLockModal({ mode: 'forgot' })}
+        onOpenDayLockSetup={() => setDayLockModal({ scope: 'day_lock', mode: 'setup' })}
+        onOpenDayLockChange={() => setDayLockModal({ scope: 'day_lock', mode: 'change' })}
+        onOpenDayLockForgot={() => setDayLockModal({ scope: 'day_lock', mode: 'forgot' })}
         onRelockAllDays={async () => {
           try {
             const res = await api.relockDays();
@@ -867,6 +877,20 @@ export const App: React.FC = () => {
             notify('All locked days re-locked');
           } catch (err) {
             notify(err instanceof Error ? err.message : 'Could not re-lock days', true);
+          }
+        }}
+        onOpenPastEditSetup={() => setDayLockModal({ scope: 'past_edit', mode: 'setup' })}
+        onOpenPastEditChange={() => setDayLockModal({ scope: 'past_edit', mode: 'change' })}
+        onOpenPastEditUnlock={() => setDayLockModal({ scope: 'past_edit', mode: 'unlock' })}
+        onOpenPastEditDisable={() => setDayLockModal({ scope: 'past_edit', mode: 'disable-date' })}
+        onOpenPastEditForgot={() => setDayLockModal({ scope: 'past_edit', mode: 'forgot' })}
+        onRelockPastEdit={async () => {
+          try {
+            const res = await api.relockPastEdit();
+            setUser(res.user);
+            notify('Past-date editing locked again');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Could not lock past edits', true);
           }
         }}
         onOpenDeleteConfirm={() => setPinMode('confirm-delete')}
@@ -891,9 +915,12 @@ export const App: React.FC = () => {
 
       {dayLockModal && (
         <DayLockModal
+          scope={dayLockModal.scope || 'day_lock'}
           mode={dayLockModal.mode}
           dateKey={dayLockModal.dateKey}
-          onSwitchMode={(nextMode) => setDayLockModal((prev) => ({ mode: nextMode, dateKey: prev?.dateKey }))}
+          onSwitchMode={(nextMode) =>
+            setDayLockModal((prev) => ({ scope: prev?.scope || 'day_lock', mode: nextMode, dateKey: prev?.dateKey }))
+          }
           onClose={() => setDayLockModal(null)}
           onSuccess={async (updatedUser, message) => {
             setUser(updatedUser);

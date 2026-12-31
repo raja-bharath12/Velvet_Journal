@@ -74,6 +74,47 @@ function maskEmail(email) {
   return `${local.slice(0, 2)}***@${domain}`;
 }
 
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function formatUtcDateKey(ms) {
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+// Clamps client-reported local date to [UTC-1d, UTC+1d] so future dates can NEVER be spoofed!
+function getEffectiveToday(reqOrDate) {
+  const nowMs = Date.now();
+  const utcToday = formatUtcDateKey(nowMs);
+  const minAllowed = formatUtcDateKey(nowMs - 86400000);
+  const maxAllowed = formatUtcDateKey(nowMs + 86400000);
+  const raw =
+    typeof reqOrDate === 'string'
+      ? reqOrDate.trim()
+      : String(reqOrDate?.headers?.['x-local-today'] || reqOrDate?.query?.today || reqOrDate?.body?.today || '').trim();
+  if (isValidDateKey(raw) && raw >= minAllowed && raw <= maxAllowed) {
+    return raw;
+  }
+  return utcToday;
+}
+
+function isFutureDate(dateKey, reqOrToday) {
+  if (!isValidDateKey(dateKey)) return false;
+  return dateKey > getEffectiveToday(reqOrToday);
+}
+
+function isPastDate(dateKey, reqOrToday) {
+  if (!isValidDateKey(dateKey)) return false;
+  return dateKey < getEffectiveToday(reqOrToday);
+}
+
+function isPastEditLockedForSession(user, session, dateKey, reqOrToday) {
+  if (!user?.past_edit_lock_enabled || !user?.past_edit_lock_hash) return false;
+  if (!isPastDate(dateKey, reqOrToday)) return false;
+  return !Boolean(session?.past_edit_unlocked);
+}
+
 module.exports = {
   isValidDateKey,
   getLockedDateSet,
@@ -83,4 +124,8 @@ module.exports = {
   redactEntryIfLocked,
   validateLockPassword,
   maskEmail,
+  getEffectiveToday,
+  isFutureDate,
+  isPastDate,
+  isPastEditLockedForSession,
 };

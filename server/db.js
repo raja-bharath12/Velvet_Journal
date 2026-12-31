@@ -161,6 +161,13 @@ db.exec(`
     updated_at INTEGER NOT NULL DEFAULT 0
   );
 
+  CREATE TABLE IF NOT EXISTS past_edit_lock_attempts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    fails INTEGER NOT NULL DEFAULT 0,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+  );
+
   CREATE TABLE IF NOT EXISTS locked_dates (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     date_key TEXT NOT NULL,
@@ -207,6 +214,12 @@ if (!userCols.includes('day_lock_hash')) {
 if (!userCols.includes('day_lock_enabled')) {
   db.exec(`ALTER TABLE users ADD COLUMN day_lock_enabled INTEGER NOT NULL DEFAULT 0;`);
 }
+if (!userCols.includes('past_edit_lock_hash')) {
+  db.exec(`ALTER TABLE users ADD COLUMN past_edit_lock_hash TEXT;`);
+}
+if (!userCols.includes('past_edit_lock_enabled')) {
+  db.exec(`ALTER TABLE users ADD COLUMN past_edit_lock_enabled INTEGER NOT NULL DEFAULT 0;`);
+}
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;`);
 
 // Safe migration for session expiry
@@ -215,6 +228,9 @@ if (!sessCols.includes('expires_at')) {
   db.exec(`ALTER TABLE sessions ADD COLUMN expires_at TEXT;`);
   const defaultExp = new Date(Date.now() + config.sessionTtlDays * 86400000).toISOString();
   db.prepare(`UPDATE sessions SET expires_at = ? WHERE expires_at IS NULL`).run(defaultExp);
+}
+if (!sessCols.includes('past_edit_unlocked')) {
+  db.exec(`ALTER TABLE sessions ADD COLUMN past_edit_unlocked INTEGER NOT NULL DEFAULT 0;`);
 }
 
 function logAudit(userId, action, detail = '', req = null) {
@@ -478,6 +494,8 @@ function safeUser(user, session = null) {
     googlePicture: user.google_picture || null,
     pinEnabled: Boolean(user.pin_enabled),
     dayLockEnabled: Boolean(user.day_lock_enabled && user.day_lock_hash),
+    pastEditLockEnabled: Boolean(user.past_edit_lock_enabled && user.past_edit_lock_hash),
+    pastEditUnlocked: session ? Boolean(session.past_edit_unlocked) : false,
     lockedDates,
     unlockedDates,
     webauthnEnabled: Boolean(user.webauthn_enabled),

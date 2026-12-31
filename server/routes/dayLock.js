@@ -334,4 +334,238 @@ router.post('/security/day-lock/reset', (req, res) => {
   return res.json({ ok: true, user: safeUser(updated, session) });
 });
 
+// ---------------------------------------------------------------------------
+// Past-Date Edit Lock (Read-only review of past dates unless unlocked!)
+// ---------------------------------------------------------------------------
+function checkPastEditLockout(userId) {
+  const rec = db.prepare(`SELECT fails, locked_until FROM past_edit_lock_attempts WHERE user_id = ?`).get(userId);
+  if (!rec) return null;
+  const now = Date.now();
+  if (rec.locked_until && now < rec.locked_until) {
+    return Math.ceil((rec.locked_until - now) / 1000);
+  }
+  if (rec.locked_until && now >= rec.locked_until) {
+    db.prepare(`DELETE FROM past_edit_lock_attempts WHERE user_id = ?`).run(userId);
+  }
+  return null;
+}
+
+function recordPastEditFailure(userId) {
+  const now = Date.now();
+  const prev = db.prepare(`SELECT fails, locked_until FROM past_edit_lock_attempts WHERE user_id = ?`).get(userId);
+  const fails = prev && (!prev.locked_until || now >= prev.locked_until) ? Number(prev.fails) + 1 : 1;
+  let lockedUntil = 0;
+  let lockedOut = false;
+  if (fails >= config.pinMaxAttempts) {
+    lockedUntil = now + config.pinLockoutMs;
+    lockedOut = true;
+  }
+  db.prepare(`
+    INSERT INTO past_edit_lock_attempts (user_id, fails, locked_until, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      fails = excluded.fails,
+      locked_until = excluded.locked_until,
+      updated_at = excluded.updated_at
+  `).run(userId, fails, lockedUntil, now);
+  return {
+    fails,
+    remaining: Math.max(0, config.pinMaxAttempts - fails),
+    lockedOut,
+    lockoutSec: Math.ceil(config.pinLockoutMs / 1000),
+  };
+}
+
+function resetPastEditFailures(userId) {
+  db.prepare(`DELETE FROM past_edit_lock_attempts WHERE user_id = ?`).run(userId);
+}
+
+function verifyPastEditPassword(user, password, req) {
+  const lockedSec = checkPastEditLockout(user.id);
+  if (lockedSec !== null) {
+    return {
+      ok: false,
+      status: 429,
+      error: `Too many wrong edit-lock password attempts. Try again in ${lockedSec}s.`,
+      retryAfterSec: lockedSec,
+    };
+  }
+  if (!password || !user.past_edit_lock_hash || !verifySecret(password, user.past_edit_lock_hash)) {
+    const fail = recordPastEditFailure(user.id);
+    if (fail.lockedOut) {
+      logAudit(user.id, 'PAST_EDIT_LOCKOUT', `Locked for ${fail.lockoutSec}s`, req);
+      return {
+        ok: false,
+        status: 429,
+        error: `Too many wrong attempts. Past-edit unlock is paused for ${Math.ceil(fail.lockoutSec / 60)} minutes.`,
+      };
+    }
+    logAudit(user.id, 'PAST_EDIT_FAIL', `${fail.remaining} attempt(s) remaining`, req);
+    return {
+      ok: false,
+      status: 403,
+      error: `Incorrect past-date edit password (${fail.remaining} attempt${fail.remaining === 1 ? '' : 's'} left).`,
+    };
+  }
+  resetPastEditFailures(user.id);
+  return { ok: true };
+}
+
+router.post('/security/past-edit/password', (req, res) => {
+  const newPassword = String(req.body?.newPassword || '');
+  const currentPassword = String(req.body?.currentPassword || '');
+  const err = validateLockPassword(newPassword);
+  if (err) return res.status(400).json({ error: err });
+
+  const isChanging = Boolean(req.user.past_edit_lock_enabled && req.user.past_edit_lock_hash);
+  if (isChanging) {
+    const check = verifyPastEditPassword(req.user, currentPassword, req);
+    if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
+  }
+
+  db.prepare(`UPDATE users SET past_edit_lock_hash = ?, past_edit_lock_enabled = 1, updated_at = ? WHERE id = ?`).run(
+    hashSecret(newPassword),
+    new Date().toISOString(),
+    req.user.id
+  );
+  // Start locked so the user immediately sees past dates become read-only
+  db.prepare(`UPDATE sessions SET past_edit_unlocked = 0 WHERE id = ?`).run(req.session.id);
+  resetPastEditFailures(req.user.id);
+  logAudit(req.user.id, isChanging ? 'PAST_EDIT_PW_CHANGED' : 'PAST_EDIT_PW_SET', req.session.device_label, req);
+
+  const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
+  const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
+  return res.json({ ok: true, user: safeUser(updated, session) });
+});
+
+router.post('/security/past-edit/disable', (req, res) => {
+  const currentPassword = String(req.body?.currentPassword || '');
+  if (req.user.past_edit_lock_enabled && req.user.past_edit_lock_hash) {
+    const check = verifyPastEditPassword(req.user, currentPassword, req);
+    if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
+  }
+  db.prepare(`UPDATE users SET past_edit_lock_hash = NULL, past_edit_lock_enabled = 0, updated_at = ? WHERE id = ?`).run(
+    new Date().toISOString(),
+    req.user.id
+  );
+  db.prepare(`UPDATE sessions SET past_edit_unlocked = 0 WHERE user_id = ?`).run(req.user.id);
+  resetPastEditFailures(req.user.id);
+  logAudit(req.user.id, 'PAST_EDIT_LOCK_DISABLED', req.session.device_label, req);
+
+  const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
+  const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
+  return res.json({ ok: true, user: safeUser(updated, session) });
+});
+
+router.post('/security/past-edit/unlock', (req, res) => {
+  const password = String(req.body?.password || '');
+  const check = verifyPastEditPassword(req.user, password, req);
+  if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
+  db.prepare(`UPDATE sessions SET past_edit_unlocked = 1 WHERE id = ?`).run(req.session.id);
+  logAudit(req.user.id, 'PAST_EDIT_UNLOCKED', req.session.device_label, req);
+
+  const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
+  const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
+  return res.json({ ok: true, user: safeUser(updated, session) });
+});
+
+router.post('/security/past-edit/relock', (req, res) => {
+  db.prepare(`UPDATE sessions SET past_edit_unlocked = 0 WHERE id = ?`).run(req.session.id);
+  logAudit(req.user.id, 'PAST_EDIT_RELOCKED', req.session.device_label, req);
+
+  const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
+  const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
+  return res.json({ ok: true, user: safeUser(updated, session) });
+});
+
+router.post('/security/past-edit/forgot', forgotLimiter, async (req, res) => {
+  if (!isMailConfigured()) {
+    return res.status(503).json({
+      error: 'Email recovery is not configured on this server yet. Add SMTP_* or RESEND_API_KEY to .env.',
+    });
+  }
+  const recipient = String(req.user.email || req.user.google_email || '').trim().toLowerCase();
+  if (!recipient || !recipient.includes('@')) {
+    return res.status(400).json({ error: 'No email address is linked to this account.' });
+  }
+  db.prepare(`DELETE FROM lock_reset_tokens WHERE expires_at <= ?`).run(new Date().toISOString());
+  db.prepare(`DELETE FROM lock_reset_tokens WHERE user_id = ? AND purpose = 'past_edit_lock' AND used_at IS NULL`).run(req.user.id);
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const codeHash = hashToken(`${req.user.id}:past_edit_lock:${code}`);
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
+
+  db.prepare(`
+    INSERT INTO lock_reset_tokens (id, user_id, code_hash, purpose, attempts, expires_at, used_at, created_at)
+    VALUES (?, ?, ?, 'past_edit_lock', 0, ?, NULL, ?)
+  `).run(id, req.user.id, codeHash, expiresAt, now.toISOString());
+
+  try {
+    await sendMail({
+      to: recipient,
+      subject: 'Velvet Journal — Your Past-Date Edit Lock Reset Code',
+      text:
+        `Hello${req.user.name ? ` ${req.user.name}` : ''},\n\n` +
+        `Your 6-digit Velvet Journal past-date edit lock reset code is: ${code}\n\n` +
+        `This code expires in 10 minutes and can only be used once.\n`,
+      html:
+        `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#161221;color:#f4f0ff;border-radius:14px;">` +
+        `<h2 style="margin:0 0 10px;color:#b78aff;">Velvet Journal</h2>` +
+        `<p style="color:#d6cef0;line-height:1.5;">Use this one-time 6-digit code to set a new <strong>past-date edit password</strong>:</p>` +
+        `<div style="font-size:32px;letter-spacing:8px;font-weight:700;text-align:center;padding:16px;margin:16px 0;background:#241e35;border-radius:10px;color:#ffffff;">${code}</div>` +
+        `<p style="font-size:13px;color:#a89ec9;">Expires in <strong>10 minutes</strong>. Single-use only.</p>` +
+        `</div>`,
+    });
+  } catch (err) {
+    db.prepare(`DELETE FROM lock_reset_tokens WHERE id = ?`).run(id);
+    console.error('Mail delivery error:', err.message);
+    return res.status(502).json({ error: 'Could not send reset email. Check SMTP/Resend settings.' });
+  }
+
+  logAudit(req.user.id, 'PAST_EDIT_RESET_REQUESTED', maskEmail(recipient), req);
+  return res.json({ ok: true, maskedEmail: maskEmail(recipient), expiresInSec: 600 });
+});
+
+router.post('/security/past-edit/reset', (req, res) => {
+  const code = String(req.body?.code || '').replace(/\s+/g, '');
+  const newPassword = String(req.body?.newPassword || '');
+  if (!/^\d{6}$/.test(code)) return res.status(400).json({ error: 'Enter the 6-digit code from your email.' });
+  const pwErr = validateLockPassword(newPassword);
+  if (pwErr) return res.status(400).json({ error: pwErr });
+
+  const token = db
+    .prepare(`SELECT * FROM lock_reset_tokens WHERE user_id = ? AND purpose = 'past_edit_lock' AND used_at IS NULL ORDER BY created_at DESC LIMIT 1`)
+    .get(req.user.id);
+  if (!token || Date.parse(token.expires_at) <= Date.now()) {
+    return res.status(400).json({ error: 'Reset code expired or not found. Request a new code.' });
+  }
+  if (Number(token.attempts) >= 5) {
+    db.prepare(`DELETE FROM lock_reset_tokens WHERE id = ?`).run(token.id);
+    return res.status(429).json({ error: 'Too many invalid attempts. Request a new reset code.' });
+  }
+  const providedHash = Buffer.from(hashToken(`${req.user.id}:past_edit_lock:${code}`), 'hex');
+  const expectedHash = Buffer.from(token.code_hash, 'hex');
+  const matches = providedHash.length === expectedHash.length && crypto.timingSafeEqual(providedHash, expectedHash);
+  if (!matches) {
+    const nextAttempts = Number(token.attempts) + 1;
+    db.prepare(`UPDATE lock_reset_tokens SET attempts = ? WHERE id = ?`).run(nextAttempts, token.id);
+    return res.status(403).json({ error: `Incorrect reset code (${Math.max(0, 5 - nextAttempts)} attempt(s) left).` });
+  }
+  const nowIso = new Date().toISOString();
+  db.prepare(`UPDATE lock_reset_tokens SET used_at = ? WHERE id = ?`).run(nowIso, token.id);
+  db.prepare(`UPDATE users SET past_edit_lock_hash = ?, past_edit_lock_enabled = 1, updated_at = ? WHERE id = ?`).run(
+    hashSecret(newPassword),
+    nowIso,
+    req.user.id
+  );
+  resetPastEditFailures(req.user.id);
+  logAudit(req.user.id, 'PAST_EDIT_RESET_VIA_EMAIL', req.session.device_label, req);
+
+  const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
+  const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
+  return res.json({ ok: true, user: safeUser(updated, session) });
+});
+
 module.exports = router;

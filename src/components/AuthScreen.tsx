@@ -3,10 +3,11 @@ import { api } from '../api';
 import type { GoogleAuthStatus, Settings, User } from '../types';
 
 interface AuthScreenProps {
+  allowGuestMode?: boolean;
   onSignedIn: (data: { user: User; settings: Settings | null; activeSessions: number }) => void;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignedIn }) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({ allowGuestMode = false, onSignedIn }) => {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -39,10 +40,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignedIn }) => {
     }
   };
 
-  const handleGoogleSignIn = () => {
-    if (!googleStatus?.configured) {
-      setShowGoogleHelp(true);
-      setError('Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env to enable Google Sign-In.');
+  const handleGoogleSignIn = async () => {
+    setError('');
+    setShowGoogleHelp(false);
+    let status = googleStatus;
+    if (!status?.configured) {
+      try {
+        status = await api.getGoogleStatus();
+        setGoogleStatus(status);
+      } catch {
+        status = null;
+      }
+    }
+    if (!status?.configured) {
+      const isLocal =
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+      if (isLocal) {
+        setShowGoogleHelp(true);
+        setError('Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env to enable Google Sign-In.');
+      } else {
+        setError('Google Sign-In is temporarily unavailable. Please sign in or create an account with email.');
+      }
       return;
     }
     window.location.href = api.getGoogleStartUrl('login');
@@ -72,7 +91,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignedIn }) => {
           </div>
         </div>
 
-        <button type="button" className="btn" style={{ width: '100%', gap: 9 }} onClick={handleGoogleSignIn}>
+        <button type="button" className="btn" style={{ width: '100%', gap: 9 }} onClick={() => void handleGoogleSignIn()}>
           <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
             <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.9 3.5 14.7 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z" />
           </svg>
@@ -152,11 +171,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignedIn }) => {
           {tab === 'login' ? 'Sign in' : 'Create account'}
         </button>
 
-        <div className="settings-divider" />
-
-        <button type="button" className="btn" disabled={busy} onClick={() => void handleGuest()}>
-          Continue with Local Free Diary
-        </button>
+        {allowGuestMode && (
+          <>
+            <div className="settings-divider" />
+            <button type="button" className="btn" disabled={busy} onClick={() => void handleGuest()}>
+              Continue with Local Free Diary
+            </button>
+          </>
+        )}
 
         <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--text-muted)', display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
           <a href="/privacy.html" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', textDecoration: 'none' }}>

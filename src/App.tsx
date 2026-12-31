@@ -35,6 +35,7 @@ export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [activeSessions, setActiveSessions] = useState(1);
+  const [allowGuestMode, setAllowGuestMode] = useState(false);
 
   const [activeView, setActiveView] = useState<ActiveView>('entries');
   const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
@@ -292,6 +293,7 @@ export const App: React.FC = () => {
         setUser(res.user);
         setSettings(res.settings);
         setActiveSessions(res.activeSessions || 1);
+        setAllowGuestMode(Boolean((res as { allowGuestMode?: boolean }).allowGuestMode));
         if (res.settings?.openCalendarOnStartup) setActiveView('calendar');
       })
       .catch(() => notify('Could not initialize journal', true))
@@ -441,6 +443,7 @@ export const App: React.FC = () => {
   if (!user) {
     return (
       <AuthScreen
+        allowGuestMode={allowGuestMode || isOfflineMode()}
         onSignedIn={(data) => {
           setUser(data.user);
           setSettings(data.settings);

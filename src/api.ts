@@ -75,6 +75,7 @@ export const api = {
         settings: Settings | null;
         sessionId: string | null;
         activeSessions?: number;
+        allowGuestMode?: boolean;
       }>('/api/me');
       useOffline = false;
       return data;

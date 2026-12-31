@@ -80,7 +80,7 @@ function verifyPinWithLockout(user, pin, req) {
 router.get('/me', (req, res) => {
   const { user, session } = ensureAutoSession(req, res);
   if (!user) {
-    return res.json({ user: null, settings: null, sessionId: null });
+    return res.json({ user: null, settings: null, sessionId: null, allowGuestMode: config.allowGuestMode });
   }
   const activeSessions = db.prepare(`SELECT COUNT(*) AS cnt FROM sessions WHERE user_id = ?`).get(user.id).cnt;
   const locked = Boolean(user.pin_enabled && session.is_locked);

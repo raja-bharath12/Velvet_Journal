@@ -1,0 +1,16 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://velvet-journal.duckdns.org/api/:path*"
+    },
+    {
+      "source": "/uploads/:path*",
+      "destination": "https://velvet-journal.duckdns.org/uploads/:path*"
+    },
+    {
+      "source": "/((?!api/|uploads/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

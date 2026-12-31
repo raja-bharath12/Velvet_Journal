@@ -30,7 +30,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
 }) => {
   const [showDotsModal, setShowDotsModal] = useState(false);
   const [hoverPoint, setHoverPoint] = useState<{ label: string; mood: number; date: string } | null>(null);
-  const todayKey = new Date().toISOString().slice(0, 10);
+  const nowLocal = new Date();
+  const todayKey = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
 
   const stepPeriod = (delta: number) => {
     if (period === 'all') return;

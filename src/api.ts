@@ -202,8 +202,12 @@ export const api = {
     return request<{ entries: Entry[] }>(`/api/entries${q ? `?${q}` : ''}`);
   },
 
-  getOnThisDay: (more: boolean) =>
-    useOffline ? offlineApi.getOnThisDay(more) : request<{ entries: Entry[] }>(`/api/entries/on-this-day?more=${more ? '1' : '0'}`),
+  getOnThisDay: (more: boolean, today?: string) =>
+    useOffline
+      ? offlineApi.getOnThisDay(more)
+      : request<{ entries: Entry[] }>(
+          `/api/entries/on-this-day?more=${more ? '1' : '0'}${today ? `&today=${encodeURIComponent(today)}` : ''}`
+        ),
 
   createEntry: (payload: { title?: string; body?: string; bodyHtml?: string; mood?: number | null; entryDate?: string; tagIds?: string[] }) =>
     useOffline ? offlineApi.createEntry(payload) : request<{ entry: Entry }>('/api/entries', { method: 'POST', body: JSON.stringify(payload) }),
@@ -246,8 +250,12 @@ export const api = {
 
   deleteTag: (id: string) => (useOffline ? offlineApi.deleteTag(id) : request<{ ok: boolean }>(`/api/tags/${id}`, { method: 'DELETE' })),
 
-  getStats: (params: { period: 'month' | 'year' | 'all'; year: number; month: number }) =>
-    useOffline ? offlineApi.getStats(params) : request<StatsResponse>(`/api/stats?period=${params.period}&year=${params.year}&month=${params.month}`),
+  getStats: (params: { period: 'month' | 'year' | 'all'; year: number; month: number; today?: string }) =>
+    useOffline
+      ? offlineApi.getStats(params)
+      : request<StatsResponse>(
+          `/api/stats?period=${params.period}&year=${params.year}&month=${params.month}${params.today ? `&today=${encodeURIComponent(params.today)}` : ''}`
+        ),
 
   importFile: (format: 'json' | 'zip' | 'journey' | 'dayone', file: File) => {
     if (useOffline) return offlineApi.importFile(format, file);

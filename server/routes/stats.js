@@ -16,12 +16,11 @@ function toDateKey(d) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function computeStreaks(uniqueDatesSortedDesc) {
+function computeStreaks(uniqueDatesSortedDesc, todayDateObj) {
   if (uniqueDatesSortedDesc.length === 0) return { current: 0, longest: 0 };
   const dateSet = new Set(uniqueDatesSortedDesc);
-  const today = new Date();
   let current = 0;
-  const cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const cursor = new Date(todayDateObj.getFullYear(), todayDateObj.getMonth(), todayDateObj.getDate());
   if (!dateSet.has(toDateKey(cursor))) {
     cursor.setDate(cursor.getDate() - 1);
   }
@@ -74,7 +73,10 @@ router.get('/stats', (req, res) => {
     dayMap.set(key, prev);
   }
 
-  const endDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayParam = typeof req.query.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.today) ? req.query.today : '';
+  const endDay = todayParam
+    ? new Date(`${todayParam}T00:00:00`)
+    : new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const startDay = new Date(endDay);
   startDay.setDate(startDay.getDate() - 364);
   startDay.setDate(startDay.getDate() - startDay.getDay()); // align to Sunday
@@ -201,7 +203,7 @@ router.get('/stats', (req, res) => {
   }
 
   const uniqueDatesDesc = [...dayMap.keys()].sort((a, b) => b.localeCompare(a));
-  const streaks = computeStreaks(uniqueDatesDesc);
+  const streaks = computeStreaks(uniqueDatesDesc, endDay);
 
   // Build 7-day circular activity strip ending today
   const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

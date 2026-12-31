@@ -31,6 +31,24 @@ function dateKey(y: number, m0: number, d: number) {
   return `${y}-${pad(m0 + 1)}-${pad(d)}`;
 }
 
+function entryLocalDateKey(iso: string): string {
+  const s = String(iso || '');
+  if (/(Z|[+-]\d{2}:\d{2})$/i.test(s)) {
+    const dt = new Date(s);
+    if (!Number.isNaN(dt.getTime())) return dateKey(dt.getFullYear(), dt.getMonth(), dt.getDate());
+  }
+  return s.slice(0, 10);
+}
+
+function entryLocalTimeLabel(iso: string): string {
+  const s = String(iso || '');
+  const dt = new Date(s);
+  if (!Number.isNaN(dt.getTime())) {
+    return `${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+  }
+  return s.slice(11, 16);
+}
+
 export const CalendarView: React.FC<CalendarViewProps> = ({
   entries,
   tags,
@@ -68,7 +86,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const byDate = useMemo(() => {
     const map = new Map<string, Entry[]>();
     for (const e of entries) {
-      const k = e.entryDate.slice(0, 10);
+      const k = entryLocalDateKey(e.entryDate);
       const list = map.get(k) || [];
       list.push(e);
       map.set(k, list);
@@ -243,7 +261,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       className={`cal-ring-cell ${cell.muted ? 'muted' : ''} ${isSel ? 'selected' : ''} ${cell.key === todayStr ? 'today' : ''}`}
                       onClick={() => {
                         setSelectedDay(cell.key);
-                        setSelectedEntryId(null);
+                        const list = [...(byDate.get(cell.key) || [])];
+                        list.sort((a, b) => (sortAsc ? a.entryDate.localeCompare(b.entryDate) : b.entryDate.localeCompare(a.entryDate)));
+                        setSelectedEntryId(list[0]?.id ?? null);
                       }}
                     >
                       <span className="cal-ring-num">{cell.day}</span>
@@ -282,7 +302,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   )}
                   <p className="entry-card-title">{e.title || 'Untitled entry'}</p>
                   {e.body && <p className="entry-card-excerpt">{e.body}</p>}
-                  <span className="entry-card-date">{e.entryDate.slice(11, 16)}</span>
+                  <span className="entry-card-date">{entryLocalTimeLabel(e.entryDate)}</span>
                 </button>
               ))
             )}

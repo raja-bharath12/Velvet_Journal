@@ -29,6 +29,18 @@ interface Toast {
   isError?: boolean;
 }
 
+function pad2(n: number) {
+  return String(n).padStart(2, '0');
+}
+
+function localDateKey(d = new Date()): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function localIsoNow(d = new Date()): string {
+  return `${localDateKey(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
 export const App: React.FC = () => {
   const now = new Date();
   const [loading, setLoading] = useState(true);
@@ -189,7 +201,7 @@ export const App: React.FC = () => {
   }, []);
 
   const loadStats = useCallback(async () => {
-    const res = await api.getStats({ period: statsPeriod, year: statsYear, month: statsMonth });
+    const res = await api.getStats({ period: statsPeriod, year: statsYear, month: statsMonth, today: localDateKey() });
     setStats(res);
   }, [statsPeriod, statsYear, statsMonth]);
 
@@ -198,9 +210,31 @@ export const App: React.FC = () => {
       setOnThisDay([]);
       return;
     }
-    const res = await api.getOnThisDay(settings.moreOnThisDay);
+    const res = await api.getOnThisDay(settings.moreOnThisDay, localDateKey());
     setOnThisDay(res.entries);
   }, [settings?.showOnThisDay, settings?.moreOnThisDay]);
+
+  const handleLockNow = useCallback(async () => {
+    if (!user?.pinEnabled) return;
+    try {
+      // Allow any pending editor blur/save microtask before locking session
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      await api.lockSession();
+      setSettingsOpen(false);
+      setTagModalOpen(false);
+      setIdeaModalOpen(false);
+      setLightboxUrl(null);
+      setSelectedEntryId(null);
+      setEntries([]);
+      setAllEntriesForCal([]);
+      setGallery([]);
+      setOnThisDay([]);
+      setStats(null);
+      setUser((prev) => (prev ? { ...prev, isLocked: true } : prev));
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not lock diary', true);
+    }
+  }, [user?.pinEnabled, notify]);
 
   const refreshAll = useCallback(async () => {
     await Promise.all([loadTags(), loadEntries(), loadAllForCalendar(), loadGallery(), loadStats(), loadOnThisDay()]);
@@ -209,10 +243,16 @@ export const App: React.FC = () => {
   const handleCreateEntry = useCallback(
     async (opts?: { initialDate?: string; title?: string; body?: string }): Promise<Entry | null> => {
       try {
+        const nowLocal = localIsoNow();
+        const entryDate = opts?.initialDate
+          ? opts.initialDate.length === 10
+            ? `${opts.initialDate}T${nowLocal.slice(11)}`
+            : opts.initialDate
+          : nowLocal;
         const res = await api.createEntry({
           title: opts?.title || '',
           body: opts?.body || '',
-          entryDate: opts?.initialDate,
+          entryDate,
           tagIds: activeView === 'tag' && selectedTagId ? [selectedTagId] : [],
         });
         setFilterDate(null);
@@ -279,12 +319,12 @@ export const App: React.FC = () => {
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' && user.pinEnabled) {
         e.preventDefault();
-        void api.lockSession().then(() => setUser((p) => (p ? { ...p, isLocked: true } : p)));
+        void handleLockNow();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleCreateEntry, user]);
+  }, [handleCreateEntry, handleLockNow, user]);
 
   useEffect(() => {
     api
@@ -323,7 +363,7 @@ export const App: React.FC = () => {
   }, [user?.id, user?.isLocked, loadOnThisDay]);
 
   useEffect(() => {
-    if (user && activeView === 'gallery') void loadGallery();
+    if (user && !user.isLocked && activeView === 'gallery') void loadGallery();
   }, [user, activeView, loadGallery]);
 
   const handleUpdateSettings = async (patch: Partial<Settings>) => {
@@ -467,6 +507,20 @@ export const App: React.FC = () => {
             if (res.settings) setSettings(res.settings);
             setUser((prev) => (prev ? { ...prev, isLocked: false } : prev));
           }}
+          onSignOut={async () => {
+            try {
+              await api.logout();
+            } catch {
+              // ignore logout error on locked session
+            }
+            setUser(null);
+            setSettings(null);
+            setEntries([]);
+            setAllEntriesForCal([]);
+            setGallery([]);
+            setTags([]);
+            setStats(null);
+          }}
         />
       </div>
     );
@@ -514,10 +568,7 @@ export const App: React.FC = () => {
               className="icon-btn"
               style={{ width: 26, height: 26 }}
               title="Lock diary (Ctrl+L)"
-              onClick={async () => {
-                await api.lockSession();
-                setUser((prev) => (prev ? { ...prev, isLocked: true } : prev));
-              }}
+              onClick={() => void handleLockNow()}
             >
               <Lock size={14} />
             </button>
@@ -760,11 +811,7 @@ export const App: React.FC = () => {
         }}
         onOpenPinDisable={() => setPinMode('disable')}
         onOpenDeleteConfirm={() => setPinMode('confirm-delete')}
-        onLockNow={async () => {
-          await api.lockSession();
-          setUser((prev) => (prev ? { ...prev, isLocked: true } : prev));
-          setSettingsOpen(false);
-        }}
+        onLockNow={handleLockNow}
         onSessionsCountChange={setActiveSessions}
         onRefreshData={refreshAll}
         onNotify={notify}

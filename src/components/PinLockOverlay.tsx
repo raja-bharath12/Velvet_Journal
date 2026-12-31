@@ -7,6 +7,7 @@ interface PinLockOverlayProps {
   onComplete: (pin: string) => Promise<void>;
   onWebAuthn?: () => Promise<void>;
   onCancel?: () => void;
+  onSignOut?: () => Promise<void>;
 }
 
 export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
@@ -15,6 +16,7 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
   onComplete,
   onWebAuthn,
   onCancel,
+  onSignOut,
 }) => {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
@@ -58,6 +60,7 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       if (/^\d$/.test(e.key)) pushDigit(e.key);
       else if (e.key === 'Backspace') popDigit();
       else if (e.key === 'Escape' && onCancel) onCancel();
@@ -131,6 +134,16 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
             <Delete size={19} />
           </button>
         </div>
+        {mode === 'unlock' && onSignOut && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ marginTop: 10, width: '100%' }}
+            onClick={() => void onSignOut()}
+          >
+            Sign out
+          </button>
+        )}
       </div>
     </div>
   );

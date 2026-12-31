@@ -111,18 +111,20 @@ router.get('/entries/on-this-day', (req, res) => {
   const more = req.query.more === '1' || req.query.more === 'true';
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
-  const todayKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const todayMmDd = `${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const todayParam = typeof req.query.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.today) ? req.query.today : '';
+  const baseNow = todayParam ? new Date(`${todayParam}T12:00:00`) : now;
+  const todayKey = todayParam || `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const todayMmDd = todayKey.slice(5, 10);
 
   const rows = db
     .prepare(`SELECT * FROM entries WHERE user_id = ? AND deleted_at IS NULL AND substr(entry_date, 1, 10) < ? ORDER BY entry_date DESC`)
     .all(req.user.id, todayKey);
 
-  const oneMonthAgo = new Date(now);
+  const oneMonthAgo = new Date(baseNow);
   oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
   const oneMonthKey = `${oneMonthAgo.getFullYear()}-${pad(oneMonthAgo.getMonth() + 1)}-${pad(oneMonthAgo.getDate())}`;
 
-  const sixMonthsAgo = new Date(now);
+  const sixMonthsAgo = new Date(baseNow);
   sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
   const sixMonthKey = `${sixMonthsAgo.getFullYear()}-${pad(sixMonthsAgo.getMonth() + 1)}-${pad(sixMonthsAgo.getDate())}`;
 
@@ -130,7 +132,7 @@ router.get('/entries/on-this-day', (req, res) => {
   for (const r of rows) {
     const dKey = dateKeyFromIso(r.entry_date);
     const mmdd = dKey.slice(5, 10);
-    const yearDiff = now.getFullYear() - Number(dKey.slice(0, 4));
+    const yearDiff = Number(todayKey.slice(0, 4)) - Number(dKey.slice(0, 4));
     if (mmdd === todayMmDd && yearDiff >= 1) {
       matched.push({ ...hydrateEntry(r), reason: `${yearDiff} year${yearDiff === 1 ? '' : 's'} ago` });
     } else if (more && dKey === oneMonthKey) {

@@ -242,16 +242,19 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
 
         {mode === 'change' && (
           <input
-            type={showPw ? 'text' : 'password'}
-            name="vj-current-lock-secret"
-            autoComplete="new-password"
+            type="text"
+            name="vj_cur_gate_val"
+            autoComplete="off"
+            aria-autocomplete="none"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
             data-lpignore="true"
             data-1p-ignore="true"
+            data-bwignore="true"
             data-form-type="other"
-            spellCheck={false}
-            autoCapitalize="off"
-            className="pd-input"
-            placeholder="Current day-lock password"
+            className={`pd-input ${showPw ? '' : 'secret-mask-input'}`}
+            placeholder={`Current ${label.toLowerCase()}`}
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
           />
@@ -259,15 +262,18 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
 
         <div className="daylock-pw-wrap">
           <input
-            type={showPw ? 'text' : 'password'}
-            name="vj-lock-secret"
-            autoComplete="new-password"
+            type="text"
+            name="vj_gate_val"
+            autoComplete="off"
+            aria-autocomplete="none"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
             data-lpignore="true"
             data-1p-ignore="true"
+            data-bwignore="true"
             data-form-type="other"
-            spellCheck={false}
-            autoCapitalize="off"
-            className="pd-input"
+            className={`pd-input ${showPw ? '' : 'secret-mask-input'}`}
             placeholder={
               mode === 'unlock' || mode === 'disable-date'
                 ? label
@@ -291,16 +297,19 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
 
         {(mode === 'setup' || mode === 'change' || mode === 'forgot') && (
           <input
-            type={showPw ? 'text' : 'password'}
-            name="vj-confirm-lock-secret"
-            autoComplete="new-password"
+            type="text"
+            name="vj_confirm_gate_val"
+            autoComplete="off"
+            aria-autocomplete="none"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
             data-lpignore="true"
             data-1p-ignore="true"
+            data-bwignore="true"
             data-form-type="other"
-            spellCheck={false}
-            autoCapitalize="off"
-            className="pd-input"
-            placeholder="Confirm new day-lock password"
+            className={`pd-input ${showPw ? '' : 'secret-mask-input'}`}
+            placeholder={`Confirm new ${label.toLowerCase()}`}
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             onKeyDown={(e) => {

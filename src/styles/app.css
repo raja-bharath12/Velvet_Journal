@@ -2868,3 +2868,9 @@ body {
 .cal-mini-day.future-day:hover {
   background: transparent;
 }
+
+/* Masked secret input that completely disables browser Save/Suggest/Autofill popups */
+.secret-mask-input {
+  -webkit-text-security: disc;
+  text-security: disc;
+}

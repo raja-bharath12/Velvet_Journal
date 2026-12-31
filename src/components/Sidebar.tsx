@@ -83,7 +83,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="sidebar-search">
             <Search size={14} />
             <input
-              type="text"
+              type="search"
+              name="vj_search_query"
+              autoComplete="off"
+              aria-autocomplete="none"
+              data-lpignore="true"
+              data-1p-ignore="true"
               placeholder={t(lang, 'search')}
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}

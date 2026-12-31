@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ImagePlus, Mic, Plus, SmilePlus } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ImagePlus, Lock, Mic, Plus, SmilePlus, Unlock } from 'lucide-react';
 import { t } from '../constants';
 import type { Entry, Settings, Tag } from '../types';
 import { MoodIcon } from './MoodIcon';
@@ -9,8 +9,15 @@ interface CalendarViewProps {
   entries: Entry[];
   tags: Tag[];
   settings: Settings;
+  lockedDates: string[];
+  unlockedDates: string[];
   onUpdateSettings: (patch: Partial<Settings>) => Promise<void>;
   onCreateEntryForDate: (dateKey: string) => Promise<Entry | null>;
+  onLockDay: (dateKey: string) => Promise<void>;
+  onUnlockDay: (dateKey: string) => void;
+  onRelockDay: (dateKey: string) => Promise<void>;
+  onRemoveDayLock: (dateKey: string) => Promise<void>;
+  onForgotDayLock: () => void;
   onEntryUpdated: (entry: Entry) => void;
   onEntryDuplicated: (entry: Entry) => void;
   onEntryRemoved: (id: string) => void;
@@ -53,8 +60,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   entries,
   tags,
   settings,
+  lockedDates,
+  unlockedDates,
   onUpdateSettings,
   onCreateEntryForDate,
+  onLockDay,
+  onUnlockDay,
+  onRelockDay,
+  onRemoveDayLock,
+  onForgotDayLock,
   onEntryUpdated,
   onEntryDuplicated,
   onEntryRemoved,
@@ -71,6 +85,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [sortAsc, setSortAsc] = useState(false);
   const [autoAction, setAutoAction] = useState<'mood' | 'voice' | 'image' | null>(null);
   const todayStr = dateKey(now.getFullYear(), now.getMonth(), now.getDate());
+  const lockedSet = useMemo(() => new Set(lockedDates || []), [lockedDates]);
+  const unlockedSet = useMemo(() => new Set(unlockedDates || []), [unlockedDates]);
+  const isSelectedDayInLockedList = lockedSet.has(selectedDay);
+  const isSelectedDayCurrentlyLocked = isSelectedDayInLockedList && !unlockedSet.has(selectedDay);
+  const isSelectedDayUnlockedSession = isSelectedDayInLockedList && unlockedSet.has(selectedDay);
 
   const firstDayOffset = useMemo(() => {
     if (settings.firstDayOfWeek === 'monday') return 1;
@@ -252,23 +271,33 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <div className="cal-ring-grid">
                 {(settings.calendarView === 'week' ? weekCells : monthCells).map((cell) => {
                   const list = byDate.get(cell.key) || [];
-                  const moodEntry = list.find((e) => e.mood !== null);
+                  const isDayLocked = lockedSet.has(cell.key) && !unlockedSet.has(cell.key);
+                  const isDaySessionUnlocked = lockedSet.has(cell.key) && unlockedSet.has(cell.key);
+                  const moodEntry = isDayLocked ? null : list.find((e) => e.mood !== null);
                   const isSel = cell.key === selectedDay;
                   return (
                     <button
                       key={cell.key}
                       type="button"
-                      className={`cal-ring-cell ${cell.muted ? 'muted' : ''} ${isSel ? 'selected' : ''} ${cell.key === todayStr ? 'today' : ''}`}
+                      className={`cal-ring-cell ${cell.muted ? 'muted' : ''} ${isSel ? 'selected' : ''} ${cell.key === todayStr ? 'today' : ''} ${isDayLocked ? 'day-locked' : ''}`}
                       onClick={() => {
                         setSelectedDay(cell.key);
-                        const list = [...(byDate.get(cell.key) || [])];
-                        list.sort((a, b) => (sortAsc ? a.entryDate.localeCompare(b.entryDate) : b.entryDate.localeCompare(a.entryDate)));
-                        setSelectedEntryId(list[0]?.id ?? null);
+                        if (lockedSet.has(cell.key) && !unlockedSet.has(cell.key)) {
+                          setSelectedEntryId(null);
+                          return;
+                        }
+                        const sorted = [...(byDate.get(cell.key) || [])];
+                        sorted.sort((a, b) => (sortAsc ? a.entryDate.localeCompare(b.entryDate) : b.entryDate.localeCompare(a.entryDate)));
+                        setSelectedEntryId(sorted[0]?.id ?? null);
                       }}
                     >
                       <span className="cal-ring-num">{cell.day}</span>
-                      <span className={`cal-ring-circle ${list.length > 0 ? 'filled' : ''}`}>
-                        {settings.trackMood && moodEntry?.mood ? (
+                      <span className={`cal-ring-circle ${list.length > 0 || isDayLocked ? 'filled' : ''}`}>
+                        {isDayLocked ? (
+                          <Lock size={13} style={{ color: 'var(--accent)' }} />
+                        ) : isDaySessionUnlocked ? (
+                          <Unlock size={13} style={{ color: 'var(--accent)' }} />
+                        ) : settings.trackMood && moodEntry?.mood ? (
                           <MoodIcon mood={moodEntry.mood} styleIndex={settings.moodStyle} size={22} />
                         ) : list.length > 0 ? (
                           <span className="cal-count-dot" />
@@ -281,9 +310,50 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </>
           )}
 
+          {/* Per-Day Lock Control Bar */}
+          <div className="cal-lock-bar">
+            <span className="cal-lock-date-label">
+              {isSelectedDayCurrentlyLocked ? <Lock size={13} style={{ color: 'var(--accent)' }} /> : isSelectedDayUnlockedSession ? <Unlock size={13} style={{ color: 'var(--accent)' }} /> : null}
+              {selectedDay}
+            </span>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {isSelectedDayCurrentlyLocked ? (
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => onUnlockDay(selectedDay)}>
+                  <Unlock size={12} /> Unlock
+                </button>
+              ) : isSelectedDayUnlockedSession ? (
+                <>
+                  <button type="button" className="btn btn-sm" onClick={() => void onRelockDay(selectedDay)}>
+                    <Lock size={12} /> Re-lock
+                  </button>
+                  <button type="button" className="btn btn-sm btn-danger" onClick={() => void onRemoveDayLock(selectedDay)}>
+                    Remove lock
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="btn btn-sm" onClick={() => void onLockDay(selectedDay)}>
+                  <Lock size={12} /> Lock day
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Day Entry List directly below Calendar */}
           <div className="cal-day-entries">
-            {dayEntries.length === 0 ? (
+            {isSelectedDayCurrentlyLocked ? (
+              <button
+                type="button"
+                className="entry-card locked-card"
+                onClick={() => onUnlockDay(selectedDay)}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--accent)', fontSize: 12.5, fontWeight: 600 }}>
+                  <Lock size={13} /> Locked day
+                </div>
+                <p className="entry-card-excerpt" style={{ marginTop: 4 }}>
+                  {dayEntries.length > 0 ? `${dayEntries.length} hidden ${dayEntries.length === 1 ? 'entry' : 'entries'} — tap to unlock` : 'Tap to unlock this date'}
+                </p>
+              </button>
+            ) : dayEntries.length === 0 ? (
               <p className="settings-desc" style={{ padding: '12px 4px', textAlign: 'center' }}>
                 No entries on {selectedDay}
               </p>
@@ -309,8 +379,31 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         </div>
 
-        {/* Right Pane: Empty Quick Actions OR Full Rich-Text Editor */}
-        {!activeEntry ? (
+        {/* Right Pane: Locked Day Gate OR Empty Quick Actions OR Full Rich-Text Editor */}
+        {isSelectedDayCurrentlyLocked ? (
+          <div className="editor-pane cal-empty-actions">
+            <div className="locked-day-panel">
+              <div className="locked-day-icon">
+                <Lock size={34} />
+              </div>
+              <h2>{selectedDay} is locked</h2>
+              <p className="settings-desc">
+                Entries, moods, tags, and photos from this date are hidden server-side until you enter your day-lock password.
+              </p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button type="button" className="btn btn-primary" onClick={() => onUnlockDay(selectedDay)}>
+                  <Unlock size={15} /> Unlock day
+                </button>
+                <button type="button" className="btn" onClick={() => void onRemoveDayLock(selectedDay)}>
+                  Remove lock
+                </button>
+              </div>
+              <button type="button" className="daylock-link-btn" onClick={onForgotDayLock}>
+                Forgot day-lock password? Send reset code by email
+              </button>
+            </div>
+          </div>
+        ) : !activeEntry ? (
           <div className="editor-pane cal-empty-actions">
             <button type="button" className="btn btn-primary cal-cta-pill" onClick={() => void startQuickEntry(null)}>
               <Plus size={16} /> New entry

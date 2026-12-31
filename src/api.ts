@@ -2,12 +2,14 @@ import { offlineApi } from './offlineStore';
 import type {
   Attachment,
   AuditLog,
+  DayLockStatus,
   Entry,
   GalleryImage,
   GeocodeCity,
   GoogleAuthStatus,
   HistoricalEvent,
   Idea,
+  MailStatus,
   SessionInfo,
   Settings,
   StatsResponse,
@@ -183,6 +185,72 @@ export const api = {
 
   unlockWebAuthn: () =>
     useOffline ? offlineApi.unlockWebAuthn() : request<{ ok: boolean; isLocked: boolean }>('/api/security/unlock', { method: 'POST', body: JSON.stringify({ viaWebAuthn: true }) }),
+
+  getMailStatus: async (): Promise<MailStatus> => {
+    if (useOffline) return { configured: false, provider: 'none', missingKeys: ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'] };
+    return request<MailStatus>('/api/security/mail-status');
+  },
+
+  getDayLockStatus: async (): Promise<DayLockStatus> => {
+    if (useOffline) {
+      return {
+        hasPassword: false,
+        lockedDates: [],
+        unlockedDates: [],
+        mail: { configured: false, provider: 'none', missingKeys: ['SMTP_HOST'] },
+        recoveryEmail: '',
+        hasRecoveryEmail: false,
+      };
+    }
+    return request<DayLockStatus>('/api/security/day-lock');
+  },
+
+  setDayLockPassword: (newPassword: string, currentPassword = '') =>
+    useOffline
+      ? Promise.reject(new Error('Per-day lock password sync requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/day-lock/password', {
+          method: 'POST',
+          body: JSON.stringify({ newPassword, currentPassword }),
+        }),
+
+  toggleDayLock: (date: string, locked: boolean, password = '') =>
+    useOffline
+      ? Promise.reject(new Error('Per-day lock requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/day-lock/toggle', {
+          method: 'POST',
+          body: JSON.stringify({ date, locked, password }),
+        }),
+
+  unlockDay: (payload: { date?: string; unlockAll?: boolean; password: string }) =>
+    useOffline
+      ? Promise.reject(new Error('Per-day lock requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/day-lock/unlock', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+
+  relockDays: (date?: string) =>
+    useOffline
+      ? Promise.reject(new Error('Per-day lock requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/day-lock/relock', {
+          method: 'POST',
+          body: JSON.stringify(date ? { date } : {}),
+        }),
+
+  forgotDayLockPassword: () =>
+    useOffline
+      ? Promise.reject(new Error('Email recovery requires the online server.'))
+      : request<{ ok: boolean; maskedEmail: string; expiresInSec: number }>('/api/security/day-lock/forgot', {
+          method: 'POST',
+        }),
+
+  resetDayLockPassword: (code: string, newPassword: string) =>
+    useOffline
+      ? Promise.reject(new Error('Email recovery requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/day-lock/reset', {
+          method: 'POST',
+          body: JSON.stringify({ code, newPassword }),
+        }),
 
   updateSettings: (payload: Partial<Settings>) =>
     useOffline ? offlineApi.updateSettings(payload) : request<{ settings: Settings }>('/api/settings', { method: 'PATCH', body: JSON.stringify(payload) }),

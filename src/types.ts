@@ -10,6 +10,9 @@ export interface User {
   googleEmail: string | null;
   googlePicture?: string | null;
   pinEnabled: boolean;
+  dayLockEnabled?: boolean;
+  lockedDates?: string[];
+  unlockedDates?: string[];
   webauthnEnabled: boolean;
   isGuest: boolean;
   isLocked: boolean;
@@ -134,6 +137,7 @@ export interface Entry {
   updatedAt: string;
   tags: Tag[];
   attachments: Attachment[];
+  isDayLocked?: boolean;
   reason?: string;
 }
 
@@ -173,6 +177,21 @@ export interface GoogleAuthStatus {
   redirectUri: string;
   scopes: string[];
   missingKeys: string[];
+}
+
+export interface MailStatus {
+  configured: boolean;
+  provider: 'resend' | 'smtp' | 'none';
+  missingKeys: string[];
+}
+
+export interface DayLockStatus {
+  hasPassword: boolean;
+  lockedDates: string[];
+  unlockedDates: string[];
+  mail: MailStatus;
+  recoveryEmail: string;
+  hasRecoveryEmail: boolean;
 }
 
 export interface WeekStripDay {

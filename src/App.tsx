@@ -3,6 +3,7 @@ import { Calendar, Globe, Image as ImageIcon, Lock, Menu, Plus, SlidersHorizonta
 import { api, isOfflineMode, setOnLockedHandler } from './api';
 import { AuthScreen } from './components/AuthScreen';
 import { CalendarView } from './components/CalendarView';
+import { DayLockModal, type DayLockModalMode } from './components/DayLockModal';
 import { EntriesView } from './components/EntriesView';
 import { ExploreView } from './components/ExploreView';
 import { GalleryView } from './components/GalleryView';
@@ -76,6 +77,7 @@ export const App: React.FC = () => {
   const [attachTagToEntryId, setAttachTagToEntryId] = useState<string | null>(null);
   const [ideaModalOpen, setIdeaModalOpen] = useState(false);
   const [pinMode, setPinMode] = useState<'setup' | 'change-current' | 'change-new' | 'disable' | 'confirm-delete' | null>(null);
+  const [dayLockModal, setDayLockModal] = useState<{ mode: DayLockModalMode; dateKey?: string | null } | null>(null);
   const [pendingCurrentPin, setPendingCurrentPin] = useState('');
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -645,6 +647,7 @@ export const App: React.FC = () => {
               setTagModalOpen(true);
             }}
             onPreviewImage={setLightboxUrl}
+            onUnlockDay={(dk) => setDayLockModal({ mode: 'unlock', dateKey: dk })}
             onNotify={notify}
             filterDateLabel={filterDate}
             onClearFilterDate={() => setFilterDate(null)}
@@ -656,8 +659,51 @@ export const App: React.FC = () => {
             entries={allEntriesForCal}
             tags={tags}
             settings={settings}
+            lockedDates={user.lockedDates || []}
+            unlockedDates={user.unlockedDates || []}
             onUpdateSettings={handleUpdateSettings}
             onCreateEntryForDate={async (dateKey) => handleCreateEntry({ initialDate: dateKey })}
+            onLockDay={async (dk) => {
+              if (!user.dayLockEnabled) {
+                setDayLockModal({ mode: 'setup', dateKey: dk });
+                return;
+              }
+              try {
+                const res = await api.toggleDayLock(dk, true);
+                setUser(res.user);
+                await refreshAll();
+                notify(`${dk} locked`);
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Could not lock day', true);
+              }
+            }}
+            onUnlockDay={(dk) => setDayLockModal({ mode: 'unlock', dateKey: dk })}
+            onRelockDay={async (dk) => {
+              try {
+                const res = await api.relockDays(dk);
+                setUser(res.user);
+                await refreshAll();
+                notify(`${dk} re-locked`);
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Could not re-lock day', true);
+              }
+            }}
+            onRemoveDayLock={async (dk) => {
+              const isSessionUnlocked = (user.unlockedDates || []).includes(dk);
+              if (isSessionUnlocked) {
+                try {
+                  const res = await api.toggleDayLock(dk, false);
+                  setUser(res.user);
+                  await refreshAll();
+                  notify(`Lock removed from ${dk}`);
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Could not remove lock', true);
+                }
+              } else {
+                setDayLockModal({ mode: 'disable-date', dateKey: dk });
+              }
+            }}
+            onForgotDayLock={() => setDayLockModal({ mode: 'forgot' })}
             onEntryUpdated={handleEntryUpdated}
             onEntryDuplicated={handleEntryDuplicated}
             onEntryRemoved={handleEntryRemoved}
@@ -810,6 +856,19 @@ export const App: React.FC = () => {
           setPinMode('change-current');
         }}
         onOpenPinDisable={() => setPinMode('disable')}
+        onOpenDayLockSetup={() => setDayLockModal({ mode: 'setup' })}
+        onOpenDayLockChange={() => setDayLockModal({ mode: 'change' })}
+        onOpenDayLockForgot={() => setDayLockModal({ mode: 'forgot' })}
+        onRelockAllDays={async () => {
+          try {
+            const res = await api.relockDays();
+            setUser(res.user);
+            await refreshAll();
+            notify('All locked days re-locked');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Could not re-lock days', true);
+          }
+        }}
         onOpenDeleteConfirm={() => setPinMode('confirm-delete')}
         onLockNow={handleLockNow}
         onSessionsCountChange={setActiveSessions}
@@ -829,6 +888,21 @@ export const App: React.FC = () => {
       />
 
       <IdeaModal open={ideaModalOpen} onClose={() => setIdeaModalOpen(false)} onNotify={notify} />
+
+      {dayLockModal && (
+        <DayLockModal
+          mode={dayLockModal.mode}
+          dateKey={dayLockModal.dateKey}
+          onSwitchMode={(nextMode) => setDayLockModal((prev) => ({ mode: nextMode, dateKey: prev?.dateKey }))}
+          onClose={() => setDayLockModal(null)}
+          onSuccess={async (updatedUser, message) => {
+            setUser(updatedUser);
+            setDayLockModal(null);
+            await refreshAll();
+            notify(message);
+          }}
+        />
+      )}
 
       {pinMode && (
         <PinLockOverlay

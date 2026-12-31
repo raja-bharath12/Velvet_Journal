@@ -154,6 +154,38 @@ db.exec(`
     updated_at INTEGER NOT NULL DEFAULT 0
   );
 
+  CREATE TABLE IF NOT EXISTS day_lock_attempts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    fails INTEGER NOT NULL DEFAULT 0,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE IF NOT EXISTS locked_dates (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    date_key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, date_key)
+  );
+
+  CREATE TABLE IF NOT EXISTS session_unlocked_dates (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    date_key TEXT NOT NULL,
+    unlocked_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, date_key)
+  );
+
+  CREATE TABLE IF NOT EXISTS lock_reset_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    purpose TEXT NOT NULL DEFAULT 'day_lock',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_entries_user_date ON entries(user_id, entry_date DESC);
   CREATE INDEX IF NOT EXISTS idx_entries_user_deleted ON entries(user_id, deleted_at);
   CREATE INDEX IF NOT EXISTS idx_attachments_entry ON attachments(entry_id);
@@ -168,6 +200,12 @@ if (!userCols.includes('google_sub')) {
 }
 if (!userCols.includes('google_picture')) {
   db.exec(`ALTER TABLE users ADD COLUMN google_picture TEXT;`);
+}
+if (!userCols.includes('day_lock_hash')) {
+  db.exec(`ALTER TABLE users ADD COLUMN day_lock_hash TEXT;`);
+}
+if (!userCols.includes('day_lock_enabled')) {
+  db.exec(`ALTER TABLE users ADD COLUMN day_lock_enabled INTEGER NOT NULL DEFAULT 0;`);
 }
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;`);
 
@@ -417,6 +455,16 @@ function createFreshUser({ email = null, passwordHash = null, name = '', isGuest
 
 function safeUser(user, session = null) {
   if (!user) return null;
+  const lockedDates = db
+    .prepare(`SELECT date_key FROM locked_dates WHERE user_id = ? ORDER BY date_key ASC`)
+    .all(user.id)
+    .map((r) => r.date_key);
+  const unlockedDates = session
+    ? db
+        .prepare(`SELECT date_key FROM session_unlocked_dates WHERE session_id = ? ORDER BY date_key ASC`)
+        .all(session.id)
+        .map((r) => r.date_key)
+    : [];
   return {
     id: user.id,
     email: user.email,
@@ -429,6 +477,9 @@ function safeUser(user, session = null) {
     googleEmail: user.google_email,
     googlePicture: user.google_picture || null,
     pinEnabled: Boolean(user.pin_enabled),
+    dayLockEnabled: Boolean(user.day_lock_enabled && user.day_lock_hash),
+    lockedDates,
+    unlockedDates,
     webauthnEnabled: Boolean(user.webauthn_enabled),
     isGuest: Boolean(user.is_guest),
     isLocked: session ? Boolean(session.is_locked) : false,

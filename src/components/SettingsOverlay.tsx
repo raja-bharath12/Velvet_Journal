@@ -34,7 +34,7 @@ import {
   THEME_COLORS,
   WHATS_NEW,
 } from '../constants';
-import type { AuditLog, GeocodeCity, GoogleAuthStatus, SessionInfo, Settings, SettingsSection, StorageStats, Tag, User } from '../types';
+import type { AuditLog, GeocodeCity, GoogleAuthStatus, MailStatus, SessionInfo, Settings, SettingsSection, StorageStats, Tag, User } from '../types';
 import { MoodIcon } from './MoodIcon';
 import { Toggle } from './Toggle';
 
@@ -57,6 +57,10 @@ interface SettingsOverlayProps {
   onOpenPinSetup: () => void;
   onOpenPinChange: () => void;
   onOpenPinDisable: () => void;
+  onOpenDayLockSetup: () => void;
+  onOpenDayLockChange: () => void;
+  onOpenDayLockForgot: () => void;
+  onRelockAllDays: () => Promise<void>;
   onOpenDeleteConfirm: () => void;
   onLockNow: () => Promise<void>;
   onSessionsCountChange: (cnt: number) => void;
@@ -101,6 +105,10 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   onOpenPinSetup,
   onOpenPinChange,
   onOpenPinDisable,
+  onOpenDayLockSetup,
+  onOpenDayLockChange,
+  onOpenDayLockForgot,
+  onRelockAllDays,
   onOpenDeleteConfirm,
   onLockNow,
   onSessionsCountChange,
@@ -136,6 +144,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   });
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [googleStatus, setGoogleStatus] = useState<GoogleAuthStatus | null>(null);
+  const [mailStatus, setMailStatus] = useState<MailStatus | null>(null);
   const [showGoogleSetup, setShowGoogleSetup] = useState(false);
 
   const importJsonRef = useRef<HTMLInputElement>(null);
@@ -176,6 +185,12 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         .getAuditLogs()
         .then((res) => setAuditLogs(res.logs))
         .catch(() => setAuditLogs([]));
+    }
+    if (open && section === 'security') {
+      api
+        .getMailStatus()
+        .then(setMailStatus)
+        .catch(() => setMailStatus(null));
     }
     if (open && (section === 'data' || section === 'about')) {
       api
@@ -419,6 +434,46 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     <Lock size={13} /> Lock now
                   </button>
                 </div>
+              )}
+
+              <div className="settings-divider" />
+              <div className="setting-row">
+                <div className="setting-row-text">
+                  <span className="setting-row-title">Per-Day Lock</span>
+                  <span className="setting-row-desc">
+                    {user.dayLockEnabled
+                      ? `Separate password active • ${(user.lockedDates || []).length} locked day${(user.lockedDates || []).length === 1 ? '' : 's'}`
+                      : 'Lock individual dates in Calendar with a separate changeable password.'}
+                  </span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {!user.dayLockEnabled ? (
+                  <button type="button" className="btn btn-sm btn-primary" onClick={onOpenDayLockSetup}>
+                    <Lock size={13} /> Set lock password
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" className="btn btn-sm" onClick={onOpenDayLockChange}>
+                      Change lock password
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={onOpenDayLockForgot}>
+                      Reset via email
+                    </button>
+                    {(user.unlockedDates || []).length > 0 && (
+                      <button type="button" className="btn btn-sm" onClick={() => void onRelockAllDays()}>
+                        <Lock size={13} /> Re-lock all days
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+              {mailStatus && (
+                <p className="setting-row-desc" style={{ margin: 0 }}>
+                  {mailStatus.configured
+                    ? `Email recovery ready (${mailStatus.provider === 'resend' ? 'Resend' : 'SMTP'}) — sends a 6-digit one-time reset code.`
+                    : 'Email recovery not configured yet. Add Gmail App Password (SMTP_HOST, SMTP_USER, SMTP_PASS) or RESEND_API_KEY to .env on the server.'}
+                </p>
               )}
 
               <div className="setting-row">

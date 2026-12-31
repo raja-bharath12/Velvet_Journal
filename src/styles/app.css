@@ -2750,3 +2750,104 @@ body {
   font-weight: 600;
   text-decoration: underline;
 }
+
+/* Per-Day Lock & Email Reset UI */
+.cal-lock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 4px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 6px;
+}
+
+.cal-lock-date-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.cal-ring-cell.day-locked .cal-ring-circle.filled {
+  border-color: var(--accent);
+  background: rgba(158, 67, 240, 0.14);
+}
+
+.entry-card.locked-card {
+  border: 1px dashed var(--border-strong);
+  opacity: 0.92;
+}
+
+.locked-day-panel {
+  max-width: 360px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 22px;
+  border-radius: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.locked-day-panel h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.locked-day-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: rgba(158, 67, 240, 0.16);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.daylock-pw-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.daylock-pw-wrap .pd-input {
+  padding-right: 38px;
+}
+
+.daylock-eye-btn {
+  position: absolute;
+  right: 8px;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  cursor: pointer;
+}
+
+.daylock-eye-btn:hover {
+  color: var(--text-primary);
+}
+
+.daylock-link-btn {
+  background: transparent;
+  border: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 4px;
+  text-align: center;
+}
+
+.daylock-link-btn:hover {
+  text-decoration: underline;
+}

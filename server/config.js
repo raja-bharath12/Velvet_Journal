@@ -83,6 +83,14 @@ const config = {
   appPublicUrl: String(
     process.env.APP_PUBLIC_URL || `http://localhost:${toNum(process.env.PORT, 3456, 1, 65535)}`
   ).trim().replace(/\/+$/, ''),
+  // Email recovery (Gmail SMTP App Password OR Resend API)
+  resendApiKey: String(process.env.RESEND_API_KEY || '').trim(),
+  smtpHost: String(process.env.SMTP_HOST || '').trim(),
+  smtpPort: toNum(process.env.SMTP_PORT, 465, 1, 65535),
+  smtpSecure: toBool(process.env.SMTP_SECURE, toNum(process.env.SMTP_PORT, 465, 1, 65535) === 465),
+  smtpUser: String(process.env.SMTP_USER || '').trim(),
+  smtpPass: String(process.env.SMTP_PASS || '').trim(),
+  mailFrom: String(process.env.MAIL_FROM || '').trim(),
 };
 
 module.exports = config;

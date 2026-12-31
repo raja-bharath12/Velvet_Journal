@@ -1,6 +1,7 @@
 const express = require('express');
 const { db } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
+const { getLockedDateSet, getUnlockedDateSet } = require('../dayLock');
 
 const router = express.Router();
 router.use(requireAuth, requireUnlocked);
@@ -59,13 +60,21 @@ router.get('/stats', (req, res) => {
     .prepare(`SELECT id, entry_date, mood FROM entries WHERE user_id = ? AND deleted_at IS NULL ORDER BY entry_date ASC`)
     .all(req.user.id);
 
+  const lockedSet = getLockedDateSet(req.user.id);
+  const unlockedSet = getUnlockedDateSet(req.session.id);
+  const isRowLocked = (r) => {
+    const k = String(r.entry_date).slice(0, 10);
+    return lockedSet.has(k) && !unlockedSet.has(k);
+  };
+
   // Build 365-day heatmap ending today (aligned to Sunday start for clean grid)
+  // Entry count stays accurate; locked-day moods are withheld for privacy!
   const dayMap = new Map();
   for (const r of allRows) {
     const key = String(r.entry_date).slice(0, 10);
     const prev = dayMap.get(key) || { count: 0, moodSum: 0, moodCount: 0, lastMood: null };
     prev.count += 1;
-    if (r.mood !== null) {
+    if (r.mood !== null && !isRowLocked(r)) {
       prev.moodSum += Number(r.mood);
       prev.moodCount += 1;
       prev.lastMood = Number(r.mood);
@@ -116,7 +125,8 @@ router.get('/stats', (req, res) => {
   }
 
   const periodDaysSet = new Set(periodRows.map((r) => String(r.entry_date).slice(0, 10)));
-  const periodEntryIds = periodRows.map((r) => r.id);
+  const unlockedPeriodRows = periodRows.filter((r) => !isRowLocked(r));
+  const periodEntryIds = unlockedPeriodRows.map((r) => r.id);
 
   // Tag breakdown for period
   let tagBreakdown = [];
@@ -139,7 +149,7 @@ router.get('/stats', (req, res) => {
   const moodCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   let moodTotal = 0;
   let moodSum = 0;
-  for (const r of periodRows) {
+  for (const r of unlockedPeriodRows) {
     if (r.mood !== null) {
       const m = Math.min(5, Math.max(1, Math.round(Number(r.mood))));
       moodCounts[m] += 1;
@@ -160,7 +170,7 @@ router.get('/stats', (req, res) => {
 
   // Mood trend series
   const trendMap = new Map();
-  for (const r of periodRows) {
+  for (const r of unlockedPeriodRows) {
     if (r.mood === null) continue;
     const key = periodType === 'month'
       ? String(r.entry_date).slice(0, 10)

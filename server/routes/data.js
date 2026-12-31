@@ -6,6 +6,7 @@ const multer = require('multer');
 const JSZip = require('jszip');
 const { db, UPLOADS_DIR, getSettings, hydrateEntry, formatLocalIsoOffset, plainToHtml, sanitizeHtml, stripHtml, logAudit } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
+const { getLockedDateSet, getUnlockedDateSet, entryDateKey } = require('../dayLock');
 
 const router = express.Router();
 router.use(requireAuth, requireUnlocked);
@@ -17,10 +18,17 @@ const memUpload = multer({
 
 const MOOD_LABELS = { 1: 'Awful', 2: 'Low', 3: 'Okay', 4: 'Good', 5: 'Great' };
 
-function getAllActiveEntries(userId) {
-  return db
+function getAllActiveEntries(userId, sessionId = null) {
+  const rows = db
     .prepare(`SELECT * FROM entries WHERE user_id = ? AND deleted_at IS NULL ORDER BY entry_date DESC`)
-    .all(userId)
+    .all(userId);
+  const lockedSet = getLockedDateSet(userId);
+  const unlockedSet = getUnlockedDateSet(sessionId);
+  return rows
+    .filter((r) => {
+      const dk = entryDateKey(r.entry_date);
+      return !(lockedSet.has(dk) && !unlockedSet.has(dk));
+    })
     .map(hydrateEntry);
 }
 
@@ -50,7 +58,7 @@ function ensureTag(userId, name, color = '#7c5cbf') {
 }
 
 router.get('/export/txt', (req, res) => {
-  const entries = getAllActiveEntries(req.user.id);
+  const entries = getAllActiveEntries(req.user.id, req.session.id);
   const lines = [
     'Velvet Journal Export',
     `Exported: ${new Date().toISOString()}`,
@@ -94,7 +102,7 @@ router.get('/export/json', (req, res) => {
 router.get('/export/zip', async (req, res) => {
   try {
     const zip = new JSZip();
-    const entries = getAllActiveEntries(req.user.id);
+    const entries = getAllActiveEntries(req.user.id, req.session.id);
     const tags = getAllTags(req.user.id);
     const settings = getSettings(req.user.id);
 

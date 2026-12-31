@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, FileText, Globe, History, Mic, Pin, Plus, Star, Trash2, X } from 'lucide-react';
+import { ExternalLink, FileText, Globe, History, Lock, Mic, Pin, Plus, Star, Trash2, Unlock, X } from 'lucide-react';
 import { api } from '../api';
 import { t } from '../constants';
 import type { Entry, HistoricalEvent, Settings, Tag } from '../types';
@@ -22,6 +22,7 @@ interface EntriesViewProps {
   onRefreshAll: () => Promise<void>;
   onOpenCreateTag: () => void;
   onPreviewImage: (url: string) => void;
+  onUnlockDay: (dateKey: string) => void;
   onNotify: (msg: string, isError?: boolean) => void;
   filterDateLabel?: string | null;
   onClearFilterDate?: () => void;
@@ -55,6 +56,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   onRefreshAll,
   onOpenCreateTag,
   onPreviewImage,
+  onUnlockDay,
   onNotify,
   filterDateLabel,
   onClearFilterDate,
@@ -212,6 +214,28 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
               </div>
             ) : (
               entries.map((entry) => {
+                if (entry.isDayLocked) {
+                  const dk = entry.entryDate.slice(0, 10);
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className="entry-card locked-card"
+                      onClick={() => onUnlockDay(dk)}
+                    >
+                      <div className="entry-card-top">
+                        <span className="entry-card-date">
+                          <Lock size={12} style={{ color: 'var(--accent)' }} />
+                          {formatCardDate(entry.entryDate, settings)}
+                        </span>
+                      </div>
+                      <p className="entry-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <Lock size={13} style={{ color: 'var(--accent)' }} /> Locked day
+                      </p>
+                      <p className="entry-card-excerpt">Unlock {dk} with your day-lock password to read.</p>
+                    </button>
+                  );
+                }
                 const imgs = entry.attachments.filter((a) => a.kind !== 'audio' && !a.mimeType.startsWith('audio/'));
                 const auds = entry.attachments.filter((a) => a.kind === 'audio' || a.mimeType.startsWith('audio/'));
                 return (
@@ -270,6 +294,21 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                   ? 'Open an entry to read it before you restore it or delete it for good.'
                   : 'Select an entry or start a new rich-text note with mood, photos, or voice notes. Everything saves automatically.'}
               </p>
+            </div>
+          </div>
+        ) : selected.isDayLocked ? (
+          <div className="editor-pane cal-empty-actions">
+            <div className="locked-day-panel">
+              <div className="locked-day-icon">
+                <Lock size={34} />
+              </div>
+              <h2>{selected.entryDate.slice(0, 10)} is locked</h2>
+              <p className="settings-desc">
+                Unlock this date with your day-lock password to view or edit it.
+              </p>
+              <button type="button" className="btn btn-primary" onClick={() => onUnlockDay(selected.entryDate.slice(0, 10))}>
+                <Unlock size={15} /> Unlock day
+              </button>
             </div>
           </div>
         ) : (

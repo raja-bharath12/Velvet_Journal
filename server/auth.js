@@ -11,6 +11,7 @@ const cleanupTimer = setInterval(() => {
     const nowIso = new Date().toISOString();
     db.prepare(`DELETE FROM sessions WHERE expires_at IS NOT NULL AND expires_at <= ?`).run(nowIso);
     db.prepare(`DELETE FROM oauth_states WHERE expires_at <= ?`).run(nowIso);
+    db.prepare(`DELETE FROM lock_reset_tokens WHERE expires_at <= ?`).run(nowIso);
   } catch {
     // ignore cleanup tick errors
   }

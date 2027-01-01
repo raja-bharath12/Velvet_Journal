@@ -67,8 +67,8 @@ app.get('/api/health', (_req, res) => {
 
 app.use('/api', apiLimiter);
 app.use('/api', authRoutes);
-app.use('/api', dayLockRoutes);
 app.use('/api', firebaseAuthRoutes);
+app.use('/api', dayLockRoutes);
 app.use('/api', entryRoutes);
 app.use('/api', tagRoutes);
 app.use('/api', settingsRoutes);

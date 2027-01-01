@@ -125,7 +125,7 @@ router.post('/auth/firebase', firebaseLimiter, async (req, res) => {
       if (emailOwner) {
         return res.status(409).json({
           error:
-            'An email/password account already uses this email. Sign in with your password first, then connect Google Drive inside Settings → Data.',
+            'An email/password account already uses this email. Sign in with your password first to link your Google account.',
         });
       }
       user = createFreshUser({

@@ -17,6 +17,7 @@ export interface User {
   lockedDates?: string[];
   unlockedDates?: string[];
   webauthnEnabled: boolean;
+  webauthnCredentialCount?: number;
   isGuest: boolean;
   isLocked: boolean;
   createdAt: string;
@@ -152,6 +153,14 @@ export interface SessionInfo {
   createdAt: string;
   lastActiveAt: string;
   expiresAt?: string;
+}
+
+export interface WebAuthnCredentialInfo {
+  id: string;
+  deviceLabel: string;
+  rpId: string;
+  createdAt: string;
+  lastUsedAt: string | null;
 }
 
 export interface AuditLog {

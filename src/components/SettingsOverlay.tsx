@@ -6,6 +6,7 @@ import {
   Calendar,
   Check,
   Edit2,
+  Fingerprint,
   HelpCircle,
   Info,
   Languages,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { api, isOfflineMode } from '../api';
 import { signInWithGoogle } from '../firebase';
+import { isPlatformBiometricAvailable, registerBiometricDevice } from '../webauthn';
 import {
   AVATAR_COLORS,
   DARK_THEMES,
@@ -36,7 +38,7 @@ import {
   THEME_COLORS,
   WHATS_NEW,
 } from '../constants';
-import type { AuditLog, GeocodeCity, MailStatus, SessionInfo, Settings, SettingsSection, StorageStats, Tag, User } from '../types';
+import type { AuditLog, GeocodeCity, MailStatus, SessionInfo, Settings, SettingsSection, StorageStats, Tag, User, WebAuthnCredentialInfo } from '../types';
 import { MoodIcon } from './MoodIcon';
 import { Toggle } from './Toggle';
 
@@ -158,6 +160,9 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   });
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [mailStatus, setMailStatus] = useState<MailStatus | null>(null);
+  const [biometricCreds, setBiometricCreds] = useState<WebAuthnCredentialInfo[]>([]);
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const [biometricAvailable, setBiometricAvailable] = useState<boolean | null>(null);
   const [autoLockMin, setAutoLockMin] = useState<number>(() => {
     const raw = Number(localStorage.getItem('vj_autolock_min') ?? '2');
     return Number.isFinite(raw) && [0, 1, 2, 5, 15].includes(raw) ? raw : 2;
@@ -207,6 +212,13 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         .getMailStatus()
         .then(setMailStatus)
         .catch(() => setMailStatus(null));
+      void isPlatformBiometricAvailable().then(setBiometricAvailable);
+      if (!isOfflineMode()) {
+        api
+          .getWebAuthnCredentials()
+          .then((res) => setBiometricCreds(res.credentials))
+          .catch(() => setBiometricCreds([]));
+      }
     }
     if (open && (section === 'data' || section === 'about')) {
       api
@@ -267,24 +279,36 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     }
   };
 
-  const handleToggleWebAuthn = async (next: boolean) => {
-    if (next) {
-      const avail =
-        window.PublicKeyCredential &&
-        typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function'
-          ? await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false)
-          : false;
-      if (!avail) {
-        onNotify('Windows Hello / platform biometrics are not available in this browser.', true);
-        return;
-      }
+  const handleRegisterBiometric = async () => {
+    if (!user.pinEnabled) {
+      onNotify('Set up a 4-digit PIN first as a backup unlock method.', true);
+      return;
     }
+    setBiometricBusy(true);
     try {
-      const res = await api.updateProfile({ webauthnEnabled: next });
+      const res = await registerBiometricDevice();
       onUserUpdated(res.user);
-      onNotify(next ? 'Biometric unlock enabled' : 'Biometric unlock disabled');
+      const list = await api.getWebAuthnCredentials();
+      setBiometricCreds(list.credentials);
+      onNotify('Fingerprint / Face unlock enabled on this device');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not update setting', true);
+      onNotify(err instanceof Error ? err.message : 'Could not enable biometric unlock', true);
+    } finally {
+      setBiometricBusy(false);
+    }
+  };
+
+  const handleRemoveBiometric = async (cred: WebAuthnCredentialInfo) => {
+    setBiometricBusy(true);
+    try {
+      const res = await api.deleteWebAuthnCredential(cred.id);
+      onUserUpdated(res.user);
+      setBiometricCreds((prev) => prev.filter((c) => c.id !== cred.id));
+      onNotify('Biometric device removed');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not remove biometric device', true);
+    } finally {
+      setBiometricBusy(false);
     }
   };
 
@@ -572,17 +596,81 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 </select>
               </div>
 
-              <div className="setting-row">
+              <div className="setting-row" style={{ alignItems: 'flex-start' }}>
                 <div className="setting-row-text">
-                  <span className="setting-row-title">Windows Hello</span>
-                  <span className="setting-row-desc">Biometric availability check (PIN remains required for unlock)</span>
+                  <span className="setting-row-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Fingerprint size={15} style={{ color: 'var(--accent)' }} />
+                    Fingerprint / Face Unlock
+                  </span>
+                  <span className="setting-row-desc">
+                    Use Windows Hello, Face ID, Touch ID, or Android biometrics to unlock Velvet Journal (4-digit PIN remains required as backup).
+                  </span>
+                  {!user.pinEnabled && (
+                    <span className="setting-row-desc" style={{ color: 'var(--accent)', marginTop: 4 }}>
+                      Enable a 4-digit PIN above first to register this device.
+                    </span>
+                  )}
+                  {isOfflineMode() && (
+                    <span className="setting-row-desc" style={{ color: 'var(--text-muted)', marginTop: 4 }}>
+                      Requires online HTTPS connection (use your 4-digit PIN offline).
+                    </span>
+                  )}
+                  {!isOfflineMode() && biometricAvailable === false && (
+                    <span className="setting-row-desc" style={{ color: 'var(--text-muted)', marginTop: 4 }}>
+                      No built-in fingerprint, face unlock, or Windows Hello sensor detected in this browser.
+                    </span>
+                  )}
                 </div>
-                <Toggle
-                  checked={user.webauthnEnabled}
-                  onChange={(next) => void handleToggleWebAuthn(next)}
-                  ariaLabel="Windows Hello"
-                />
+                <button
+                  type="button"
+                  className={`btn btn-sm ${biometricCreds.length === 0 ? 'btn-primary' : ''}`}
+                  style={{ flexShrink: 0 }}
+                  disabled={biometricBusy || !user.pinEnabled || isOfflineMode() || biometricAvailable === false}
+                  onClick={() => void handleRegisterBiometric()}
+                >
+                  {biometricBusy
+                    ? 'Waiting…'
+                    : biometricCreds.length > 0
+                    ? 'Add device'
+                    : 'Enable'}
+                </button>
               </div>
+              {biometricCreds.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: -4 }}>
+                  {biometricCreds.map((c) => (
+                    <div
+                      key={c.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        fontSize: 12.5,
+                        padding: '7px 10px',
+                        borderRadius: 9,
+                        border: '1px solid var(--border)',
+                        background: 'var(--bg-elevated)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600 }}>{c.deviceLabel}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          {c.rpId} • Added {new Date(c.createdAt).toLocaleDateString()}
+                          {c.lastUsedAt ? ` • Last used ${new Date(c.lastUsedAt).toLocaleDateString()}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        disabled={biometricBusy}
+                        onClick={() => void handleRemoveBiometric(c)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <button
                 type="button"

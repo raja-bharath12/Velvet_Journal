@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Calendar, Globe, Lock, Menu, Plus, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react';
 import { api, isOfflineMode, setOnLockedHandler } from './api';
 import { signOutFirebase } from './firebase';
+import { unlockWithBiometrics } from './webauthn';
 import { AuthScreen } from './components/AuthScreen';
 import { CalendarView } from './components/CalendarView';
 import { DayLockModal, type DayLockModalMode } from './components/DayLockModal';
@@ -588,6 +589,12 @@ export const App: React.FC = () => {
         <div className="ambient-aura" aria-hidden="true" />
         <PinLockOverlay
           mode="unlock"
+          webauthnEnabled={user.webauthnEnabled}
+          onWebAuthn={async () => {
+            const res = await unlockWithBiometrics();
+            if (res.settings) setSettings(res.settings);
+            setUser((prev) => (prev ? { ...prev, isLocked: false } : prev));
+          }}
           onComplete={async (pin) => {
             const res = await api.verifyPin(pin);
             if (res.settings) setSettings(res.settings);

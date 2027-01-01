@@ -206,6 +206,14 @@ router.patch('/profile', requireAuth, requireUnlocked, (req, res) => {
     params.push(req.body.avatarColor);
   }
   if (typeof req.body?.webauthnEnabled === 'boolean') {
+    if (req.body.webauthnEnabled) {
+      const cnt = db
+        .prepare(`SELECT COUNT(*) AS cnt FROM webauthn_credentials WHERE user_id = ?`)
+        .get(req.user.id).cnt;
+      if (cnt === 0) {
+        return res.status(400).json({ error: 'Register a fingerprint or face device first.' });
+      }
+    }
     fields.push('webauthn_enabled = ?');
     params.push(req.body.webauthnEnabled ? 1 : 0);
   }
@@ -414,7 +422,7 @@ router.post('/security/lock', requireAuth, (req, res) => {
 
 router.post('/security/unlock', requireAuth, (_req, res) => {
   return res.status(403).json({
-    error: 'Use your 4-digit PIN code to unlock. Verified WebAuthn challenge flow is required for biometric unlock.',
+    error: 'Use your 4-digit PIN or verified WebAuthn biometric flow (/api/security/webauthn/unlock/*) to unlock.',
   });
 });
 

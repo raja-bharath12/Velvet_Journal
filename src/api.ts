@@ -15,6 +15,7 @@ import type {
   Tag,
   User,
   WeatherInfo,
+  WebAuthnCredentialInfo,
 } from './types';
 
 let useOffline = false;
@@ -191,6 +192,63 @@ export const api = {
 
   unlockWebAuthn: () =>
     useOffline ? offlineApi.unlockWebAuthn() : request<{ ok: boolean; isLocked: boolean }>('/api/security/unlock', { method: 'POST', body: JSON.stringify({ viaWebAuthn: true }) }),
+
+  getWebAuthnCredentials: () =>
+    useOffline
+      ? Promise.resolve<{ credentials: WebAuthnCredentialInfo[] }>({ credentials: [] })
+      : request<{ credentials: WebAuthnCredentialInfo[] }>('/api/security/webauthn/credentials'),
+
+  deleteWebAuthnCredential: (id: string) =>
+    useOffline
+      ? Promise.reject(new Error('Biometric unlock requires the online server.'))
+      : request<{ ok: boolean; user: User }>(`/api/security/webauthn/credentials/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        }),
+
+  webauthnRegisterOptions: () =>
+    useOffline
+      ? Promise.reject(new Error('Fingerprint / face unlock requires the online server (HTTPS).'))
+      : request<{
+          options: {
+            challenge: string;
+            rp: { name: string; id: string };
+            user: { id: string; name: string; displayName: string };
+            pubKeyCredParams: Array<{ alg: number; type: 'public-key' }>;
+            timeout: number;
+            attestation: string;
+            excludeCredentials: Array<{ id: string; type: 'public-key'; transports?: string[] }>;
+            authenticatorSelection: {
+              authenticatorAttachment: string;
+              residentKey: string;
+              userVerification: string;
+            };
+          };
+        }>('/api/security/webauthn/register/options', { method: 'POST' }),
+
+  webauthnRegisterVerify: (credential: Record<string, unknown>, label?: string) =>
+    request<{ ok: boolean; user: User }>('/api/security/webauthn/register/verify', {
+      method: 'POST',
+      body: JSON.stringify({ credential, label }),
+    }),
+
+  webauthnUnlockOptions: () =>
+    useOffline
+      ? Promise.reject(new Error('Use your 4-digit PIN code to unlock in offline mode.'))
+      : request<{
+          options: {
+            challenge: string;
+            rpId: string;
+            timeout: number;
+            userVerification: string;
+            allowCredentials: Array<{ id: string; type: 'public-key'; transports?: string[] }>;
+          };
+        }>('/api/security/webauthn/unlock/options', { method: 'POST' }),
+
+  webauthnUnlockVerify: (credential: Record<string, unknown>) =>
+    request<{ ok: boolean; isLocked: boolean; settings?: Settings }>('/api/security/webauthn/unlock/verify', {
+      method: 'POST',
+      body: JSON.stringify({ credential }),
+    }),
 
   getMailStatus: async (): Promise<MailStatus> => {
     if (useOffline) return { configured: false, provider: 'none', missingKeys: ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASS'] };

@@ -194,6 +194,33 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS webauthn_credentials (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL UNIQUE,
+    public_key_pem TEXT NOT NULL,
+    cose_alg INTEGER NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    rp_id TEXT NOT NULL,
+    transports TEXT NOT NULL DEFAULT '[]',
+    device_label TEXT NOT NULL DEFAULT 'Device biometric',
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_webauthn_creds_user ON webauthn_credentials(user_id);
+
+  CREATE TABLE IF NOT EXISTS webauthn_challenges (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL,
+    challenge TEXT NOT NULL,
+    rp_id TEXT NOT NULL,
+    expected_origin TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_session ON webauthn_challenges(session_id, purpose);
+
   CREATE INDEX IF NOT EXISTS idx_entries_user_date ON entries(user_id, entry_date DESC);
   CREATE INDEX IF NOT EXISTS idx_entries_user_updated ON entries(user_id, updated_at DESC);
   CREATE INDEX IF NOT EXISTS idx_entries_user_deleted ON entries(user_id, deleted_at);
@@ -618,6 +645,9 @@ function safeUser(user, session = null) {
         .all(session.id)
         .map((r) => r.date_key)
     : [];
+  const webauthnCredentialCount = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM webauthn_credentials WHERE user_id = ?`)
+    .get(user.id).cnt;
   return {
     id: user.id,
     email: user.email,
@@ -636,7 +666,8 @@ function safeUser(user, session = null) {
     pastEditUnlocked: session ? Boolean(session.past_edit_unlocked) : false,
     lockedDates,
     unlockedDates,
-    webauthnEnabled: Boolean(user.webauthn_enabled),
+    webauthnEnabled: Boolean(user.webauthn_enabled && webauthnCredentialCount > 0),
+    webauthnCredentialCount,
     isGuest: Boolean(user.is_guest),
     isLocked: session ? Boolean(session.is_locked) : false,
     createdAt: user.created_at,

@@ -15,6 +15,7 @@ const {
 
 const authRoutes = require('./routes/auth');
 const dayLockRoutes = require('./routes/dayLock');
+const webauthnRoutes = require('./routes/webauthn');
 const firebaseAuthRoutes = require('./routes/firebaseAuth');
 const { isDateLockedForSession, entryDateKey } = require('./dayLock');
 const entryRoutes = require('./routes/entries');
@@ -68,6 +69,7 @@ app.get('/api/health', (_req, res) => {
 app.use('/api', apiLimiter);
 app.use('/api', authRoutes);
 app.use('/api', firebaseAuthRoutes);
+app.use('/api', webauthnRoutes);
 app.use('/api', dayLockRoutes);
 app.use('/api', entryRoutes);
 app.use('/api', tagRoutes);

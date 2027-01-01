@@ -58,6 +58,19 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
     setError('');
   };
 
+  const handleBiometric = async () => {
+    if (busy || !onWebAuthn) return;
+    setBusy(true);
+    setError('');
+    try {
+      await onWebAuthn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Biometric unlock failed. Enter your PIN.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -111,8 +124,10 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
             <button
               type="button"
               className="pin-key"
-              onClick={() => void onWebAuthn()}
-              title="Unlock with biometrics"
+              onClick={() => void handleBiometric()}
+              disabled={busy}
+              title="Unlock with Fingerprint / Face / Windows Hello"
+              aria-label="Unlock with biometrics"
             >
               <Fingerprint size={20} />
             </button>

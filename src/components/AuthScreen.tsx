@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../api';
-import { signInWithGoogleForDrive } from '../firebase';
+import { signInWithGoogle } from '../firebase';
 import type { Settings, User } from '../types';
 
 interface AuthScreenProps {
@@ -36,7 +36,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ allowGuestMode = false, 
     setError('');
     setBusy(true);
     try {
-      const fb = await signInWithGoogleForDrive({ forceConsent: false });
+      const fb = await signInWithGoogle();
       const res = await api.firebaseLogin(fb.idToken);
       onSignedIn({ user: res.user, settings: res.settings, activeSessions: res.activeSessions });
     } catch (err) {

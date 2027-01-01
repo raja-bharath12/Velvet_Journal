@@ -18,7 +18,7 @@ function securityHeaders(_req, res, next) {
     "img-src 'self' data: blob: https:",
     "media-src 'self' data: blob:",
     "frame-src 'self' https://velvetjournal-31c50.firebaseapp.com https://accounts.google.com",
-    "connect-src 'self' https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.open-meteo.com https://geocoding-api.open-meteo.com https://en.wikipedia.org",
+    "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.open-meteo.com https://geocoding-api.open-meteo.com https://en.wikipedia.org",
   ].join('; ');
 
   res.setHeader('Content-Security-Policy', csp);

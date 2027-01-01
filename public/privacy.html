@@ -46,18 +46,13 @@
         <li><strong>Security:</strong> Passwords and 4-digit PIN codes are hashed with salted <code>scrypt</code>. Sessions expire automatically and locked diaries block API &amp; media access with HTTP <code>423 Locked</code>.</li>
       </ul>
 
-      <h2>2. Optional Google Account Sign-In &amp; Encrypted Drive Vault</h2>
+      <h2>2. Optional Google Account Sign-In</h2>
       <p>
         If you choose to sign in or link a Google account via <strong>Firebase Authentication</strong> (project
         <code>velvetjournal-31c50</code>), Velvet Journal requests only minimal identity scopes
         (<code>openid</code>, <code>email</code>, <code>profile</code>) to verify your account identity, display
-        email, name, and profile avatar.
+        email, name, and profile avatar. We do not access Google Drive, Gmail, Contacts, or Calendar.
       </p>
-      <ul>
-        <li><strong>Optional Encrypted Google Drive Sync (<code>drive.appdata</code>):</strong> If you explicitly connect Google Drive Vault in <em>Settings → Data</em>, Velvet Journal uses only the hidden, app-specific sandbox folder (<code>appDataFolder</code>) and never reads or modifies your other Drive files, Gmail, Contacts, or Calendar.</li>
-        <li><strong>Zero-Knowledge Encryption:</strong> Before leaving your device, entries, tags, settings, compressed photos, and voice notes are encrypted client-side with <strong>AES-256-GCM</strong> using a Vault Master Key derived from your strong Vault Password (PBKDF2-SHA256) and a one-time Recovery Key. Neither Velvet Journal nor Google can read your encrypted Drive vault or reset a forgotten Vault Password without your Recovery Key.</li>
-        <li><strong>Token Handling:</strong> Google Drive access tokens issued via Firebase Authentication are kept strictly in device memory (~1 hour) and are wiped when you lock, sign out, or close the app.</li>
-      </ul>
 
       <h2>3. Optional Live Weather &amp; Historical Events</h2>
       <ul>

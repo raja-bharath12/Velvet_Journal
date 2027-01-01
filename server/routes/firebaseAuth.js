@@ -198,12 +198,11 @@ router.post('/auth/firebase/link', requireAuth, requireUnlocked, firebaseLimiter
           google_linked = 1,
           google_email = ?,
           google_picture = COALESCE(?, google_picture),
-          google_drive_email = ?,
           name = CASE WHEN name = '' THEN ? ELSE name END,
           avatar_url = COALESCE(avatar_url, ?),
           updated_at = ?
       WHERE id = ?
-    `).run(fb.uid, fb.googleSub, fb.email, fb.picture, fb.email, fb.name, fb.picture, nowIso, req.user.id);
+    `).run(fb.uid, fb.googleSub, fb.email, fb.picture, fb.name, fb.picture, nowIso, req.user.id);
     logAudit(req.user.id, 'FIREBASE_GOOGLE_LINKED', fb.email, req);
     const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
     return res.json({ user: safeUser(updated, req.session) });

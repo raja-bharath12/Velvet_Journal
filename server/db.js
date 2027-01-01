@@ -510,8 +510,6 @@ function safeUser(user, session = null) {
     googleLinked: Boolean(user.google_linked && (user.google_sub || user.firebase_uid)),
     googleEmail: user.google_email,
     googlePicture: user.google_picture || null,
-    googleDriveConnected: Boolean(user.google_drive_connected && user.google_drive_refresh_token_enc),
-    googleDriveEmail: user.google_drive_email || null,
     pinEnabled: Boolean(user.pin_enabled),
     dayLockEnabled: Boolean(user.day_lock_enabled && user.day_lock_hash),
     pastEditLockEnabled: Boolean(user.past_edit_lock_enabled && user.past_edit_lock_hash),

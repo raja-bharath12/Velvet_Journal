@@ -23,8 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, isOfflineMode } from '../api';
-import { connectDriveWithFirebase } from '../driveSync';
-import { DriveVaultCard } from './DriveVaultCard';
+import { signInWithGoogle } from '../firebase';
 import {
   AVATAR_COLORS,
   DARK_THEMES,
@@ -1111,17 +1110,8 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
               <p className="settings-desc" style={{ paddingRight: 32 }}>
                 {isOfflineMode()
                   ? 'Your entries, tags, and voice notes are saved privately on this device.'
-                  : 'Your entries are saved on this device. Connect Google Drive to keep a private backup locked with your password.'}
+                  : 'Your entries, tags, and voice notes are saved automatically to your database.'}
               </p>
-
-              <DriveVaultCard
-                user={user}
-                onUserUpdated={onUserUpdated}
-                onRefreshData={onRefreshData}
-                onNotify={onNotify}
-              />
-
-              <div className="settings-divider" />
 
               <h3>Export</h3>
               <div className="setting-row-text">
@@ -1762,12 +1752,12 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                         return;
                       }
                       try {
-                        const fb = await connectDriveWithFirebase({ forceConsent: true, linkToAccount: true });
-                        const me = await api.me().catch(() => null);
-                        if (me?.user) onUserUpdated(me.user);
-                        onNotify(`Google linked & Drive ready (${fb.email})`);
+                        const fb = await signInWithGoogle({ forceSelect: true });
+                        const res = await api.firebaseLink(fb.idToken);
+                        onUserUpdated(res.user);
+                        onNotify(`Google account linked (${fb.email})`);
                       } catch (err) {
-                        onNotify(err instanceof Error ? err.message : 'Could not link Google via Firebase', true);
+                        onNotify(err instanceof Error ? err.message : 'Could not link Google account', true);
                       }
                     }}
                   >

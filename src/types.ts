@@ -9,8 +9,6 @@ export interface User {
   googleLinked: boolean;
   googleEmail: string | null;
   googlePicture?: string | null;
-  googleDriveConnected?: boolean;
-  googleDriveEmail?: string | null;
   pinEnabled: boolean;
   dayLockEnabled?: boolean;
   pastEditLockEnabled?: boolean;
@@ -161,27 +159,6 @@ export interface AuditLog {
   detail: string;
   ip: string;
   createdAt: string;
-}
-
-export type DriveSyncPhase =
-  | 'disconnected'
-  | 'vault_locked'
-  | 'needs_setup'
-  | 'idle'
-  | 'syncing'
-  | 'offline_pending'
-  | 'quota_full'
-  | 'reconnect_required'
-  | 'error';
-
-export interface DriveSyncState {
-  phase: DriveSyncPhase;
-  lastSyncedAt: string | null;
-  pendingShards: number;
-  pendingMedia: number;
-  remoteBytes: number;
-  message: string | null;
-  email: string | null;
 }
 
 export interface MailStatus {

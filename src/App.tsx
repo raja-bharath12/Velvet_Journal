@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Calendar, Globe, Lock, Menu, Plus, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react';
 import { api, isOfflineMode, setOnLockedHandler } from './api';
-import { lockDriveVault, scheduleDriveSync } from './driveSync';
 import { signOutFirebase } from './firebase';
 import { AuthScreen } from './components/AuthScreen';
 import { CalendarView } from './components/CalendarView';
@@ -122,7 +121,6 @@ export const App: React.FC = () => {
   // Global 423 Locked handler — immediately displays PIN lock gate!
   useEffect(() => {
     setOnLockedHandler(() => {
-      lockDriveVault();
       setUser((prev) => (prev ? { ...prev, isLocked: true } : prev));
     });
     return () => setOnLockedHandler(null);
@@ -250,8 +248,6 @@ export const App: React.FC = () => {
 
   const handleLockNow = useCallback(
     async (reason = 'manual') => {
-      // Always wipe in-memory Google Drive vault key & short-lived access token immediately on lock
-      lockDriveVault();
       const hasAnyLock = Boolean(
         user?.pinEnabled ||
           (user?.unlockedDates || []).length > 0 ||
@@ -331,8 +327,7 @@ export const App: React.FC = () => {
     };
 
     const onPageHide = () => {
-      // Immediately wipe Drive Vault key + clear unlocked days, past-edit unlocks, and PIN unlock on tab close/refresh!
-      lockDriveVault();
+      // Immediately clear unlocked days, past-edit unlocks, and PIN unlock on tab close/refresh!
       void api.lockAllNow('pagehide', true).catch(() => {});
     };
 
@@ -369,7 +364,6 @@ export const App: React.FC = () => {
         setEntries((prev) => [res.entry, ...prev]);
         setAllEntriesForCal((prev) => [res.entry, ...prev]);
         void loadStats();
-        scheduleDriveSync();
         return res.entry;
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Could not create entry', true);
@@ -463,7 +457,6 @@ export const App: React.FC = () => {
     try {
       const res = await api.updateSettings(patch);
       setSettings(res.settings);
-      scheduleDriveSync();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to save setting', true);
     }
@@ -473,7 +466,6 @@ export const App: React.FC = () => {
     try {
       const res = await api.resetFormatting();
       setSettings(res.settings);
-      scheduleDriveSync();
       notify('Formatting reset');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Reset failed', true);
@@ -485,7 +477,6 @@ export const App: React.FC = () => {
     setAllEntriesForCal((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
     void loadTags();
     void loadStats();
-    scheduleDriveSync();
   };
 
   const handleEntryDuplicated = (copy: Entry) => {
@@ -493,14 +484,12 @@ export const App: React.FC = () => {
     setAllEntriesForCal((prev) => [copy, ...prev]);
     setSelectedEntryId(copy.id);
     void loadStats();
-    scheduleDriveSync();
   };
 
   const handleEntryRemoved = (id: string) => {
     setEntries((prev) => prev.filter((e) => e.id !== id));
     setAllEntriesForCal((prev) => prev.filter((e) => e.id !== id));
     if (selectedEntryId === id) setSelectedEntryId(null);
-    scheduleDriveSync();
   };
 
   const handleSaveTag = async (payload: { name: string; color: string }, id?: string) => {
@@ -523,7 +512,6 @@ export const App: React.FC = () => {
       notify('Tag created');
     }
     await Promise.all([loadTags(), loadEntries(), loadAllForCalendar(), loadStats()]);
-    scheduleDriveSync();
   };
 
   const handleDeleteTag = async (tag: Tag) => {
@@ -534,7 +522,6 @@ export const App: React.FC = () => {
       setActiveView('entries');
     }
     await Promise.all([loadTags(), loadEntries(), loadStats()]);
-    scheduleDriveSync();
     notify('Tag deleted');
   };
 
@@ -916,7 +903,6 @@ export const App: React.FC = () => {
         onResetFormatting={handleResetFormatting}
         onUserUpdated={setUser}
         onSignedOut={() => {
-          lockDriveVault();
           void signOutFirebase();
           setSettingsOpen(false);
           setUser(null);
@@ -1034,7 +1020,6 @@ export const App: React.FC = () => {
               setPinMode(null);
             } else if (pinMode === 'confirm-delete') {
               await api.deleteAccount(pin);
-              lockDriveVault();
               void signOutFirebase();
               setPinMode(null);
               setSettingsOpen(false);

@@ -10,7 +10,14 @@
  * - On multi-device offline edit conflicts, keeps the newer entry AND saves a
  *   `(Conflict copy)` duplicate so diary memories are never silently overwritten.
  */
-import { api } from './api';
+import { api, isOfflineMode } from './api';
+import {
+  clearFirebaseDriveToken,
+  getCurrentFirebaseUser,
+  getFirebaseDriveAccessToken,
+  signInWithGoogleForDrive,
+  signOutFirebase,
+} from './firebase';
 import { prepareMediaForVault } from './imageCompress';
 import type { DriveSyncState, Entry, Settings, Tag } from './types';
 import {
@@ -236,20 +243,21 @@ async function ensureAccessToken(forceRefresh = false): Promise<string> {
   if (!forceRefresh && accessToken && Date.now() < accessTokenExpiresAt - 60_000) {
     return accessToken;
   }
-  try {
-    const res = await api.getDriveAccessToken();
-    accessToken = res.accessToken;
-    accessTokenExpiresAt = Date.now() + Math.max(60, res.expiresIn) * 1000;
-    if (res.email) driveEmail = res.email;
-    return accessToken;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Could not refresh Google Drive access.';
-    if (/revoked|expired|reconnect|decrypt/i.test(msg)) {
-      emitState({ phase: 'reconnect_required', message: msg });
-      throw new DriveError(msg, 401, 'reconnect_required');
+  if (!forceRefresh) {
+    const fbTok = getFirebaseDriveAccessToken();
+    if (fbTok) {
+      accessToken = fbTok.accessToken;
+      accessTokenExpiresAt = Date.now() + fbTok.expiresIn * 1000;
+      if (fbTok.email) driveEmail = fbTok.email;
+      return accessToken;
     }
-    throw new DriveError(msg, 0, 'token_error');
   }
+  const fbUser = getCurrentFirebaseUser();
+  const reconnectMsg = fbUser?.email
+    ? `Your 1-hour Google Drive session for ${fbUser.email} expired — click Reconnect Google Drive to continue syncing.`
+    : 'Click Connect Google Drive to connect your Drive via Firebase.';
+  emitState({ phase: 'reconnect_required', email: fbUser?.email || driveEmail, message: reconnectMsg });
+  throw new DriveError(reconnectMsg, 401, 'reconnect_required');
 }
 
 async function driveFetch(url: string, init: RequestInit = {}, retried = false): Promise<Response> {
@@ -358,15 +366,47 @@ async function uploadDriveBytes(
 }
 
 // ---------------------------------------------------------------------------
-// Vault lifecycle (init status, setup, unlock, change password, lock)
+// Vault lifecycle (Firebase connect, init status, setup, unlock, change password, lock)
 // ---------------------------------------------------------------------------
+export async function connectDriveWithFirebase(opts: { forceConsent?: boolean; linkToAccount?: boolean } = {}): Promise<{
+  email: string;
+  idToken: string;
+  phase: DriveSyncState['phase'];
+}> {
+  const fb = await signInWithGoogleForDrive({ forceConsent: opts.forceConsent ?? true });
+  accessToken = fb.accessToken;
+  accessTokenExpiresAt = Date.now() + fb.expiresIn * 1000;
+  driveEmail = fb.email || null;
+
+  if (opts.linkToAccount && !isOfflineMode()) {
+    await api.firebaseLink(fb.idToken).catch(() => {});
+  }
+
+  const st = await refreshDriveStatus();
+  return { email: fb.email, idToken: fb.idToken, phase: st.phase };
+}
+
 export async function refreshDriveStatus(): Promise<DriveSyncState> {
   try {
-    const status = await api.getDriveStatus();
     const meta = await readMeta();
-    driveEmail = status.email;
+    const fbTok = getFirebaseDriveAccessToken();
+    const fbUser = getCurrentFirebaseUser();
 
-    if (!status.connected) {
+    const hasLiveToken = Boolean(fbTok || (accessToken && Date.now() < accessTokenExpiresAt - 60_000));
+    const activeEmail = fbTok?.email || driveEmail || fbUser?.email || null;
+    if (activeEmail) driveEmail = activeEmail;
+
+    if (!hasLiveToken) {
+      if (fbUser?.email) {
+        emitState({
+          phase: 'reconnect_required',
+          email: fbUser.email,
+          lastSyncedAt: meta.lastSyncedAt,
+          remoteBytes: meta.remoteBytes,
+          message: `Signed in as ${fbUser.email}. Click Reconnect Google Drive to refresh your 1-hour Drive access.`,
+        });
+        return currentState;
+      }
       emitState({
         phase: 'disconnected',
         email: null,
@@ -378,7 +418,7 @@ export async function refreshDriveStatus(): Promise<DriveSyncState> {
     }
 
     if (masterKey) {
-      emitState({ phase: 'idle', email: status.email, lastSyncedAt: meta.lastSyncedAt });
+      emitState({ phase: 'idle', email: activeEmail, lastSyncedAt: meta.lastSyncedAt });
       return currentState;
     }
 
@@ -389,7 +429,7 @@ export async function refreshDriveStatus(): Promise<DriveSyncState> {
       cachedHeaderFileId = null;
       emitState({
         phase: 'needs_setup',
-        email: status.email,
+        email: activeEmail,
         lastSyncedAt: meta.lastSyncedAt,
         message: 'Set a strong Vault Password to enable zero-knowledge encryption on Google Drive.',
       });
@@ -401,7 +441,7 @@ export async function refreshDriveStatus(): Promise<DriveSyncState> {
     cachedHeaderFileId = headerMeta.id;
     emitState({
       phase: 'vault_locked',
-      email: status.email,
+      email: activeEmail,
       lastSyncedAt: meta.lastSyncedAt,
       message: 'Enter your Vault Password (or Recovery Key) to unlock encrypted Google Drive sync.',
     });
@@ -481,6 +521,7 @@ export function lockDriveVault(): void {
   masterKey = null;
   accessToken = null;
   accessTokenExpiresAt = 0;
+  clearFirebaseDriveToken();
   if (currentState.phase !== 'disconnected' && currentState.phase !== 'needs_setup') {
     emitState({
       phase: 'vault_locked',
@@ -494,7 +535,7 @@ export async function disconnectDriveVault(): Promise<void> {
   cachedHeader = null;
   cachedHeaderFileId = null;
   driveEmail = null;
-  await api.disconnectDrive();
+  await signOutFirebase();
   emitState({
     phase: 'disconnected',
     email: null,

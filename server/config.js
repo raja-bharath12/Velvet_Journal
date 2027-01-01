@@ -68,7 +68,6 @@ const config = {
   auditRetentionDays: toNum(process.env.AUDIT_RETENTION_DAYS, 90, 7, 3650),
   maxUserStorageMb: toNum(process.env.MAX_USER_STORAGE_MB, 500, 10, 50000),
   allowGuestMode: toBool(process.env.ALLOW_GUEST_MODE, true),
-  tokenEncryptionKey: String(process.env.TOKEN_ENCRYPTION_KEY || '').trim(),
   allowedOrigins: new Set([...DEFAULT_ORIGINS, ...extraOrigins]),
   rateLimitWindowMs: toNum(process.env.RATE_LIMIT_WINDOW_MS, 60 * 1000, 5000, 3600000),
   rateLimitMax: toNum(process.env.RATE_LIMIT_MAX, 300, 20, 10000),
@@ -76,13 +75,8 @@ const config = {
   pinMaxAttempts: toNum(process.env.PIN_MAX_ATTEMPTS, 5, 3, 20),
   pinLockoutMs: toNum(process.env.PIN_LOCKOUT_MS, 5 * 60 * 1000, 10000, 24 * 3600000),
   enableWorldApis: toBool(process.env.ENABLE_WORLD_APIS, true),
-  // Google OAuth 2.0 (OpenID Connect + PKCE)
-  googleClientId: String(process.env.GOOGLE_CLIENT_ID || '').trim(),
-  googleClientSecret: String(process.env.GOOGLE_CLIENT_SECRET || '').trim(),
-  googleRedirectUri: String(
-    process.env.GOOGLE_REDIRECT_URI ||
-      `http://localhost:${toNum(process.env.PORT, 3456, 1, 65535)}/api/auth/google/callback`
-  ).trim(),
+  // Firebase Authentication (ID token verification via Google public certs — no service account needed)
+  firebaseProjectId: String(process.env.FIREBASE_PROJECT_ID || 'velvetjournal-31c50').trim(),
   appPublicUrl: String(
     process.env.APP_PUBLIC_URL || `http://localhost:${toNum(process.env.PORT, 3456, 1, 65535)}`
   ).trim().replace(/\/+$/, ''),

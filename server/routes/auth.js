@@ -261,17 +261,6 @@ router.delete('/profile/avatar', requireAuth, requireUnlocked, (req, res) => {
   return res.json({ user: safeUser(updated, req.session) });
 });
 
-router.post('/profile/link-google', requireAuth, requireUnlocked, (_req, res) => {
-  if (!config.googleClientId || !config.googleClientSecret) {
-    return res.status(503).json({
-      error: 'Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env and restart the server.',
-    });
-  }
-  return res.status(400).json({
-    error: 'Use /api/auth/google/start?intent=link to securely connect your Google account via OAuth.',
-  });
-});
-
 router.post('/profile/unlink-google', requireAuth, requireUnlocked, (req, res) => {
   if (!req.user.is_guest && !req.user.password_hash) {
     return res.status(400).json({
@@ -280,7 +269,7 @@ router.post('/profile/unlink-google', requireAuth, requireUnlocked, (req, res) =
   }
   db.prepare(`
     UPDATE users
-    SET google_sub = NULL, google_linked = 0, google_email = NULL, google_picture = NULL, updated_at = ?
+    SET google_sub = NULL, firebase_uid = NULL, google_linked = 0, google_email = NULL, google_picture = NULL, updated_at = ?
     WHERE id = ?
   `).run(new Date().toISOString(), req.user.id);
   logAudit(req.user.id, 'GOOGLE_UNLINKED', req.user.google_email || '', req);

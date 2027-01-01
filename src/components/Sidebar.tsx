@@ -73,10 +73,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             if (window.innerWidth <= 720) onCloseMobile();
             else onToggleCollapse();
           }}
-          aria-label="Toggle sidebar"
-          title="Toggle navigation"
+          aria-label={mobileOpen ? 'Close menu' : 'Toggle sidebar'}
+          title={mobileOpen ? 'Close menu' : 'Toggle navigation'}
         >
-          <Menu size={18} />
+          {mobileOpen ? <X size={18} /> : <Menu size={18} />}
         </button>
 
         {!collapsed && (

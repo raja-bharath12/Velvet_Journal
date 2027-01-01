@@ -3,11 +3,9 @@ import type {
   Attachment,
   AuditLog,
   DayLockStatus,
-  DriveStatus,
   Entry,
   GalleryImage,
   GeocodeCity,
-  GoogleAuthStatus,
   HistoricalEvent,
   Idea,
   MailStatus,
@@ -127,39 +125,21 @@ export const api = {
 
   removeAvatar: () => (useOffline ? offlineApi.removeAvatar() : request<{ user: User }>('/api/profile/avatar', { method: 'DELETE' })),
 
-  getGoogleStatus: async (): Promise<GoogleAuthStatus> => {
-    if (useOffline) {
-      return {
-        configured: false,
-        redirectUri: 'http://localhost:3456/api/auth/google/callback',
-        scopes: ['openid', 'email', 'profile'],
-        missingKeys: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
-      };
-    }
-    return request<GoogleAuthStatus>('/api/auth/google/status');
-  },
-
-  getGoogleStartUrl: (intent: 'login' | 'link' | 'drive') => `${getApiBase()}/api/auth/google/start?intent=${intent}`,
-
-  getDriveStatus: (): Promise<DriveStatus> =>
+  firebaseLogin: (idToken: string) =>
     useOffline
-      ? Promise.resolve({
-          configured: false,
-          connected: false,
-          email: null,
-          scope: 'https://www.googleapis.com/auth/drive.appdata',
-          redirectUri: '',
-        })
-      : request<DriveStatus>('/api/drive/status'),
+      ? offlineApi.login()
+      : request<{ user: User; settings: Settings | null; sessionId: string; activeSessions: number }>('/api/auth/firebase', {
+          method: 'POST',
+          body: JSON.stringify({ idToken }),
+        }),
 
-  getDriveAccessToken: (): Promise<{ accessToken: string; expiresIn: number; email: string | null }> =>
-    request('/api/drive/token', { method: 'POST' }),
-
-  disconnectDrive: (): Promise<{ ok: boolean }> =>
-    request('/api/drive/disconnect', { method: 'POST' }),
-
-  linkGoogle: (email?: string) =>
-    useOffline ? offlineApi.linkGoogle(email) : request<{ user: User }>('/api/profile/link-google', { method: 'POST', body: JSON.stringify({ email }) }),
+  firebaseLink: (idToken: string) =>
+    useOffline
+      ? offlineApi.linkGoogle()
+      : request<{ user: User }>('/api/auth/firebase/link', {
+          method: 'POST',
+          body: JSON.stringify({ idToken }),
+        }),
 
   unlinkGoogle: () => (useOffline ? offlineApi.unlinkGoogle() : request<{ user: User }>('/api/profile/unlink-google', { method: 'POST' })),
 

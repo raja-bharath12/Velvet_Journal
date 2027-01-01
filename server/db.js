@@ -234,7 +234,11 @@ if (!userCols.includes('google_drive_email')) {
 if (!userCols.includes('google_drive_refresh_token_enc')) {
   db.exec(`ALTER TABLE users ADD COLUMN google_drive_refresh_token_enc TEXT;`);
 }
+if (!userCols.includes('firebase_uid')) {
+  db.exec(`ALTER TABLE users ADD COLUMN firebase_uid TEXT;`);
+}
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;`);
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase_uid ON users(firebase_uid) WHERE firebase_uid IS NOT NULL;`);
 
 // Safe migration for session expiry
 const sessCols = db.prepare(`PRAGMA table_info(sessions)`).all().map((c) => c.name);
@@ -503,7 +507,7 @@ function safeUser(user, session = null) {
     age: user.age,
     avatarColor: user.avatar_color,
     avatarUrl: user.avatar_url,
-    googleLinked: Boolean(user.google_linked && user.google_sub),
+    googleLinked: Boolean(user.google_linked && (user.google_sub || user.firebase_uid)),
     googleEmail: user.google_email,
     googlePicture: user.google_picture || null,
     googleDriveConnected: Boolean(user.google_drive_connected && user.google_drive_refresh_token_enc),

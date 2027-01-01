@@ -217,10 +217,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     <div className="main-surface">
       <div className="main-header">
         <div className="main-header-left">
-          <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)' }}>
+          <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
             {selectedDay}
           </span>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
             {dayEntries.length} {dayEntries.length === 1 ? 'entry' : 'entries'}
           </span>
           <button
@@ -232,7 +232,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             {sortAsc ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
           </button>
         </div>
-        <div className="main-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="main-header-actions cal-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-sm btn-primary"

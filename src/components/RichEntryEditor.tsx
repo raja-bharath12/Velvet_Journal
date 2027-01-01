@@ -760,19 +760,33 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
               </div>
             )}
 
-            <input
-              type="text"
+            <textarea
+              rows={1}
               className="editor-title-input"
               placeholder="Entry title"
               readOnly={readOnly}
               spellCheck={settings.checkSpelling}
               style={{
                 fontFamily: fontStack,
-                fontSize: `${Math.max(21, settings.fontSize + 7)}px`,
+                fontSize: `${Math.max(19, settings.fontSize + 5)}px`,
               }}
               value={title}
+              ref={(el) => {
+                if (el) {
+                  el.style.height = 'auto';
+                  el.style.height = `${el.scrollHeight}px`;
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  editorRef.current?.focus();
+                }
+              }}
               onChange={(e) => {
-                const next = e.target.value;
+                const next = e.target.value.replace(/\r?\n/g, ' ');
+                e.currentTarget.style.height = 'auto';
+                e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
                 titleRef.current = next;
                 setTitle(next);
                 scheduleAutoSave({

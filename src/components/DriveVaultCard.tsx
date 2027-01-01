@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Cloud, CloudOff, Copy, Download, KeyRound, Lock, RefreshCw, ShieldCheck, Unlock } from 'lucide-react';
+import { Cloud, Copy, Download, KeyRound, Lock, RefreshCw, ShieldCheck, Unlock } from 'lucide-react';
 import { api, isOfflineMode } from '../api';
 import {
   changeDriveVaultPassword,
+  connectDriveWithFirebase,
   disconnectDriveVault,
   isDriveVaultUnlocked,
   lockDriveVault,
@@ -12,11 +13,10 @@ import {
   syncDriveNow,
   unlockDriveVault,
 } from '../driveSync';
-import type { DriveSyncState, GoogleAuthStatus, User } from '../types';
+import type { DriveSyncState, User } from '../types';
 
 interface DriveVaultCardProps {
   user: User;
-  googleStatus: GoogleAuthStatus | null;
   onUserUpdated: (user: User) => void;
   onRefreshData: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -42,7 +42,6 @@ const PHASE_LABELS: Record<DriveSyncState['phase'], string> = {
 
 export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
   user,
-  googleStatus,
   onUserUpdated,
   onRefreshData,
   onNotify,
@@ -75,18 +74,33 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
 
   useEffect(() => {
     const unsub = subscribeDriveSync(setSyncState);
-    if (!isOfflineMode()) {
-      void refreshDriveStatus();
-    }
+    void refreshDriveStatus();
     return unsub;
   }, [user.googleDriveConnected]);
 
-  const handleConnect = () => {
-    if (!googleStatus?.configured) {
-      onNotify('Add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET to .env and restart to connect Google Drive.', true);
-      return;
+  const handleConnect = async () => {
+    setBusy(true);
+    try {
+      const res = await connectDriveWithFirebase({
+        forceConsent: syncState.phase === 'disconnected',
+        linkToAccount: !isOfflineMode(),
+      });
+      if (!isOfflineMode()) {
+        const me = await api.me().catch(() => null);
+        if (me?.user) onUserUpdated(me.user);
+      }
+      if (res.phase === 'needs_setup') {
+        onNotify(`Connected ${res.email} via Firebase! Now create your Vault Password.`);
+      } else if (res.phase === 'vault_locked') {
+        onNotify(`Connected ${res.email}! Enter your Vault Password to unlock & sync.`);
+      } else {
+        onNotify(`Google Drive connected (${res.email})`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not connect Google Drive via Firebase', true);
+    } finally {
+      setBusy(false);
     }
-    window.location.href = api.getGoogleStartUrl('drive');
   };
 
   const handleSetupVault = async (e: React.FormEvent) => {
@@ -218,21 +232,6 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  if (isOfflineMode()) {
-    return (
-      <div style={{ background: 'var(--bg-card)', borderRadius: 12, padding: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13.5 }}>
-          <CloudOff size={16} style={{ color: 'var(--text-muted)' }} />
-          Encrypted Google Drive Sync
-        </div>
-        <p className="settings-desc" style={{ marginTop: 6 }}>
-          Connect to your Velvet Journal server over HTTPS/localhost (or configure an OAuth server URL under{' '}
-          <strong>Android &amp; PC Apps</strong>) to link your encrypted Google Drive vault (<code>appDataFolder</code>).
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div style={{ background: 'var(--bg-card)', borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
@@ -348,18 +347,19 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
       {(syncState.phase === 'disconnected' || syncState.phase === 'reconnect_required') && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={handleConnect}>
+            <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => void handleConnect()}>
               <Cloud size={14} />{' '}
-              {syncState.phase === 'reconnect_required' ? 'Reconnect Google Drive' : 'Connect Google Drive'}
+              {busy
+                ? 'Connecting…'
+                : syncState.phase === 'reconnect_required'
+                ? 'Reconnect Google Drive'
+                : 'Connect Google Drive'}
             </button>
           </div>
-          {googleStatus && !googleStatus.configured && (
-            <div className="settings-desc" style={{ fontSize: 11.5, lineHeight: 1.5 }}>
-              Server setup needed: enable the <strong>Google Drive API</strong> in Google Cloud Console, add
-              <code> GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> to <code>.env</code>, and use
-              redirect URI <code>{googleStatus.redirectUri}</code>.
-            </div>
-          )}
+          <div className="settings-desc" style={{ fontSize: 11.5, lineHeight: 1.5 }}>
+            Powered by <strong>Firebase Google Sign-In</strong>. Google Drive access tokens expire after ~1 hour, so
+            click <strong>Reconnect</strong> whenever prompted.
+          </div>
         </div>
       )}
 

@@ -21,6 +21,7 @@
     "@capacitor/core": "^9.2.1",
     "cookie-parser": "^1.4.7",
     "express": "^5.1.0",
+    "firebase": "^13.5.1",
     "jszip": "^3.10.1",
     "lucide-react": "^0.511.0",
     "multer": "^2.0.1",

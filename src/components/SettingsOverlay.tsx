@@ -20,8 +20,10 @@ import {
   Trash2,
   Type,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import { api, isOfflineMode } from '../api';
+import { connectDriveWithFirebase } from '../driveSync';
 import { DriveVaultCard } from './DriveVaultCard';
 import {
   AVATAR_COLORS,
@@ -35,7 +37,7 @@ import {
   THEME_COLORS,
   WHATS_NEW,
 } from '../constants';
-import type { AuditLog, GeocodeCity, GoogleAuthStatus, MailStatus, SessionInfo, Settings, SettingsSection, StorageStats, Tag, User } from '../types';
+import type { AuditLog, GeocodeCity, MailStatus, SessionInfo, Settings, SettingsSection, StorageStats, Tag, User } from '../types';
 import { MoodIcon } from './MoodIcon';
 import { Toggle } from './Toggle';
 
@@ -156,13 +158,11 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     }
   });
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
-  const [googleStatus, setGoogleStatus] = useState<GoogleAuthStatus | null>(null);
   const [mailStatus, setMailStatus] = useState<MailStatus | null>(null);
   const [autoLockMin, setAutoLockMin] = useState<number>(() => {
     const raw = Number(localStorage.getItem('vj_autolock_min') ?? '2');
     return Number.isFinite(raw) && [0, 1, 2, 5, 15].includes(raw) ? raw : 2;
   });
-  const [showGoogleSetup, setShowGoogleSetup] = useState(false);
 
   const importJsonRef = useRef<HTMLInputElement>(null);
   const importZipRef = useRef<HTMLInputElement>(null);
@@ -215,13 +215,16 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         .then(setStorageStats)
         .catch(() => setStorageStats(null));
     }
-    if (open && (section === 'profile' || section === 'data')) {
-      api
-        .getGoogleStatus()
-        .then(setGoogleStatus)
-        .catch(() => setGoogleStatus(null));
-    }
   }, [open, section, sessionsOpen, auditOpen]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -319,6 +322,15 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
         {/* Settings Active Panel */}
         <div className="settings-panel">
+          <button
+            type="button"
+            className="icon-btn settings-panel-close"
+            onClick={onClose}
+            aria-label="Close settings"
+            title="Close settings (Esc)"
+          >
+            <X size={18} />
+          </button>
           {section === 'appearance' && (
             <>
               <h2>Appearance</h2>
@@ -1111,7 +1123,6 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
               <DriveVaultCard
                 user={user}
-                googleStatus={googleStatus}
                 onUserUpdated={onUserUpdated}
                 onRefreshData={onRefreshData}
                 onNotify={onNotify}
@@ -1757,54 +1768,19 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                         }
                         return;
                       }
-                      if (!googleStatus?.configured) {
-                        setShowGoogleSetup((v) => !v);
-                        onNotify('Configure GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in .env to link Google.', true);
-                        return;
+                      try {
+                        const fb = await connectDriveWithFirebase({ forceConsent: true, linkToAccount: true });
+                        const me = await api.me().catch(() => null);
+                        if (me?.user) onUserUpdated(me.user);
+                        onNotify(`Google linked & Drive ready (${fb.email})`);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Could not link Google via Firebase', true);
                       }
-                      window.location.href = api.getGoogleStartUrl('link');
                     }}
                   >
                     {user.googleLinked ? 'Unlink' : 'Link'}
                   </button>
                 </div>
-
-                {!user.googleLinked && (showGoogleSetup || (googleStatus && !googleStatus.configured)) && (
-                  <div style={{ background: 'var(--bg-card)', borderRadius: 9, padding: '10px 12px', marginTop: 6, fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                    <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>
-                      Connect Real Google Account (OAuth 2.0 + PKCE)
-                    </div>
-                    {googleStatus?.configured ? (
-                      <span>Ready! Click <strong>Link</strong> to sign in with Google.</span>
-                    ) : (
-                      <>
-                        <div>1. Create an OAuth Client ID (Web app) in Google Cloud Console.</div>
-                        <div style={{ marginTop: 3 }}>
-                          2. Add Redirect URI:
-                          <br />
-                          <code style={{ wordBreak: 'break-all', color: 'var(--accent)' }}>
-                            {googleStatus?.redirectUri || 'http://localhost:3456/api/auth/google/callback'}
-                          </code>{' '}
-                          <button
-                            type="button"
-                            style={{ border: 'none', background: 'transparent', color: 'var(--accent)', fontWeight: 600, padding: 0 }}
-                            onClick={() => {
-                              void navigator.clipboard?.writeText(
-                                googleStatus?.redirectUri || 'http://localhost:3456/api/auth/google/callback'
-                              );
-                              onNotify('Redirect URI copied');
-                            }}
-                          >
-                            Copy
-                          </button>
-                        </div>
-                        <div style={{ marginTop: 3 }}>
-                          3. Copy <code>.env.example</code> to <code>.env</code>, set <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code>, then restart the server.
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
               </div>
 
               <div className="settings-divider" />

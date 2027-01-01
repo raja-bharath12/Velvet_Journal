@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Calendar, Globe, Image as ImageIcon, Lock, Menu, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { api, isOfflineMode, setOnLockedHandler } from './api';
 import { lockDriveVault, scheduleDriveSync } from './driveSync';
+import { signOutFirebase } from './firebase';
 import { AuthScreen } from './components/AuthScreen';
 import { CalendarView } from './components/CalendarView';
 import { DayLockModal, type DayLockModalMode } from './components/DayLockModal';
@@ -99,7 +100,7 @@ export const App: React.FC = () => {
     }, 3200);
   }, []);
 
-  // Live online / offline detector banner
+  // Live online / offline detector banner + auto-close mobile drawer on breakpoint resize
   useEffect(() => {
     const onOffline = () => {
       setIsOnline(false);
@@ -109,11 +110,16 @@ export const App: React.FC = () => {
       setIsOnline(true);
       notify('Back online');
     };
+    const onResize = () => {
+      if (window.innerWidth <= 720) setMobileMenuOpen(false);
+    };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('resize', onResize);
     };
   }, [notify]);
 
@@ -384,25 +390,6 @@ export const App: React.FC = () => {
     },
     [activeView, selectedTagId, loadStats, notify]
   );
-
-  // Handle URL shortcut actions AND Google OAuth callback feedback toasts
-  useEffect(() => {
-    const qs = new URLSearchParams(window.location.search);
-    const googleState = qs.get('google');
-    if (googleState) {
-      const email = qs.get('email');
-      const reason = qs.get('reason');
-      if (googleState === 'success') notify(`Signed in with Google${email ? ` (${email})` : ''}`);
-      else if (googleState === 'linked') notify(`Google account linked${email ? ` (${email})` : ''}`);
-      else if (googleState === 'drive_connected') {
-        notify(`Google Drive connected${email ? ` (${email})` : ''} — set a Vault Password to start encrypted sync!`);
-        setSettingsSection('data');
-        setSettingsOpen(true);
-      } else if (googleState === 'unconfigured') notify(reason || 'Add Google OAuth keys to .env to connect Google.', true);
-      else if (googleState === 'error') notify(reason || 'Google sign-in failed.', true);
-      window.history.replaceState({}, '', '/');
-    }
-  }, [notify]);
 
   useEffect(() => {
     if (!user || user.isLocked) return;
@@ -964,6 +951,7 @@ export const App: React.FC = () => {
         onUserUpdated={setUser}
         onSignedOut={() => {
           lockDriveVault();
+          void signOutFirebase();
           setSettingsOpen(false);
           setUser(null);
           setSettings(null);
@@ -1082,6 +1070,7 @@ export const App: React.FC = () => {
             } else if (pinMode === 'confirm-delete') {
               await api.deleteAccount(pin);
               lockDriveVault();
+              void signOutFirebase();
               setPinMode(null);
               setSettingsOpen(false);
               setUser(null);

@@ -176,22 +176,6 @@ export interface AuditLog {
   createdAt: string;
 }
 
-export interface GoogleAuthStatus {
-  configured: boolean;
-  redirectUri: string;
-  scopes: string[];
-  driveScope?: string;
-  missingKeys: string[];
-}
-
-export interface DriveStatus {
-  configured: boolean;
-  connected: boolean;
-  email: string | null;
-  scope: string;
-  redirectUri: string;
-}
-
 export type DriveSyncPhase =
   | 'disconnected'
   | 'vault_locked'

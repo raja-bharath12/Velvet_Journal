@@ -811,7 +811,7 @@ export const offlineApi = {
   },
   getStorageStats: async () => {
     const db = load();
-    const rawSize = (localStorage.getItem(STORE_KEY) || '').length;
+    const rawSize = JSON.stringify(db).length;
     const active = db.entries.filter((e) => !e.deletedAt);
     const trashed = db.entries.filter((e) => Boolean(e.deletedAt));
     const allAtts = db.entries.flatMap((e) => e.attachments);

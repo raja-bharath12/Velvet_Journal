@@ -9,6 +9,8 @@ export interface User {
   googleLinked: boolean;
   googleEmail: string | null;
   googlePicture?: string | null;
+  googleDriveConnected?: boolean;
+  googleDriveEmail?: string | null;
   pinEnabled: boolean;
   dayLockEnabled?: boolean;
   pastEditLockEnabled?: boolean;
@@ -178,7 +180,37 @@ export interface GoogleAuthStatus {
   configured: boolean;
   redirectUri: string;
   scopes: string[];
+  driveScope?: string;
   missingKeys: string[];
+}
+
+export interface DriveStatus {
+  configured: boolean;
+  connected: boolean;
+  email: string | null;
+  scope: string;
+  redirectUri: string;
+}
+
+export type DriveSyncPhase =
+  | 'disconnected'
+  | 'vault_locked'
+  | 'needs_setup'
+  | 'idle'
+  | 'syncing'
+  | 'offline_pending'
+  | 'quota_full'
+  | 'reconnect_required'
+  | 'error';
+
+export interface DriveSyncState {
+  phase: DriveSyncPhase;
+  lastSyncedAt: string | null;
+  pendingShards: number;
+  pendingMedia: number;
+  remoteBytes: number;
+  message: string | null;
+  email: string | null;
 }
 
 export interface MailStatus {

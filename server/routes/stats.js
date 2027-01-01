@@ -126,23 +126,34 @@ router.get('/stats', (req, res) => {
 
   const periodDaysSet = new Set(periodRows.map((r) => String(r.entry_date).slice(0, 10)));
   const unlockedPeriodRows = periodRows.filter((r) => !isRowLocked(r));
-  const periodEntryIds = unlockedPeriodRows.map((r) => r.id);
 
-  // Tag breakdown for period
+  // Tag breakdown for period via JOIN (never hits SQLite's 32,766 IN-variable limit!)
   let tagBreakdown = [];
-  if (periodEntryIds.length > 0) {
-    const placeholders = periodEntryIds.map(() => '?').join(',');
-    tagBreakdown = db
-      .prepare(`
-        SELECT t.id, t.name, t.color, COUNT(*) AS count
-        FROM entry_tags et
-        INNER JOIN tags t ON t.id = et.tag_id
-        WHERE et.entry_id IN (${placeholders}) AND t.user_id = ?
-        GROUP BY t.id
-        ORDER BY count DESC, t.name ASC
-      `)
-      .all(...periodEntryIds, req.user.id)
-      .map((t) => ({ id: t.id, name: t.name, color: t.color, count: Number(t.count) }));
+  if (unlockedPeriodRows.length > 0) {
+    let tagSql = `
+      SELECT t.id, t.name, t.color, e.entry_date
+      FROM entry_tags et
+      INNER JOIN tags t ON t.id = et.tag_id
+      INNER JOIN entries e ON e.id = et.entry_id
+      WHERE t.user_id = ? AND e.user_id = ? AND e.deleted_at IS NULL
+    `;
+    const tagParams = [req.user.id, req.user.id];
+    if (periodType === 'month') {
+      tagSql += ` AND substr(e.entry_date, 1, 7) = ?`;
+      tagParams.push(`${year}-${pad(month)}`);
+    } else if (periodType === 'year') {
+      tagSql += ` AND substr(e.entry_date, 1, 4) = ?`;
+      tagParams.push(String(year));
+    }
+    const tagCounts = new Map();
+    for (const row of db.prepare(tagSql).all(...tagParams)) {
+      const dk = String(row.entry_date).slice(0, 10);
+      if (lockedSet.has(dk) && !unlockedSet.has(dk)) continue;
+      const prev = tagCounts.get(row.id) || { id: row.id, name: row.name, color: row.color, count: 0 };
+      prev.count += 1;
+      tagCounts.set(row.id, prev);
+    }
+    tagBreakdown = [...tagCounts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }
 
   // Mood distribution & average

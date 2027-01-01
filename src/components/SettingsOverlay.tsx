@@ -22,6 +22,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { api, isOfflineMode } from '../api';
+import { DriveVaultCard } from './DriveVaultCard';
 import {
   AVATAR_COLORS,
   DARK_THEMES,
@@ -214,7 +215,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         .then(setStorageStats)
         .catch(() => setStorageStats(null));
     }
-    if (open && section === 'profile') {
+    if (open && (section === 'profile' || section === 'data')) {
       api
         .getGoogleStatus()
         .then(setGoogleStatus)
@@ -1105,8 +1106,18 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
               <p className="settings-desc">
                 {isOfflineMode()
                   ? 'Running in Standalone Offline Mode on this device. All entries, tags, and voice notes stay privately stored locally.'
-                  : 'Your entries are automatically saved in your local SQLite database. You can also export a copy or transfer entries from another app.'}
+                  : 'Your entries are saved locally in SQLite, and you can optionally sync them end-to-end encrypted inside your own Google Drive.'}
               </p>
+
+              <DriveVaultCard
+                user={user}
+                googleStatus={googleStatus}
+                onUserUpdated={onUserUpdated}
+                onRefreshData={onRefreshData}
+                onNotify={onNotify}
+              />
+
+              <div className="settings-divider" />
 
               <h3>Export</h3>
               <div className="setting-row-text">

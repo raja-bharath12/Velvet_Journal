@@ -1,24 +1,37 @@
 const express = require('express');
 const fs = require('node:fs');
 const path = require('node:path');
-const { db, DATA_DIR, UPLOADS_DIR, removeUploadedFile, logAudit } = require('../db');
+const { db, UPLOADS_DIR, getUserStorageBytes, removeUploadedFile, logAudit } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
 
 const router = express.Router();
 router.use(requireAuth, requireUnlocked);
 
+const MAX_CACHE_KEYS = 500;
 const cache = new Map();
-function getCached(key, ttlMs) {
+const cacheSweep = setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of cache.entries()) {
+    if (now > v.expiresAt) cache.delete(k);
+  }
+}, 10 * 60 * 1000);
+cacheSweep.unref?.();
+
+function getCached(key) {
   const item = cache.get(key);
   if (!item) return null;
-  if (Date.now() - item.ts > ttlMs) {
+  if (Date.now() > item.expiresAt) {
     cache.delete(key);
     return null;
   }
   return item.data;
 }
-function setCached(key, data) {
-  cache.set(key, { ts: Date.now(), data });
+function setCached(key, data, ttlMs) {
+  if (cache.size >= MAX_CACHE_KEYS) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, { expiresAt: Date.now() + ttlMs, data });
 }
 
 const WMO_CODES = {
@@ -99,7 +112,7 @@ router.get('/world/weather', async (req, res) => {
     }
 
     const cacheKey = `wx:${lat.toFixed(2)}:${lon.toFixed(2)}`;
-    const cached = getCached(cacheKey, 10 * 60 * 1000);
+    const cached = getCached(cacheKey);
     if (cached) {
       return res.json({ weather: { ...cached, city: city || cached.city, country: country || cached.country } });
     }
@@ -127,7 +140,7 @@ router.get('/world/weather', async (req, res) => {
       observedAt: cur.time || new Date().toISOString(),
       source: 'Open-Meteo',
     };
-    setCached(cacheKey, payload);
+    setCached(cacheKey, payload, 10 * 60 * 1000);
     return res.json({ weather: payload });
   } catch {
     return res.status(502).json({ error: 'Could not reach live weather API.' });
@@ -142,7 +155,7 @@ router.get('/world/on-this-day', async (req, res) => {
   const mm = pad(m);
   const dd = pad(d);
   const cacheKey = `wiki:${mm}-${dd}`;
-  const cached = getCached(cacheKey, 6 * 60 * 60 * 1000);
+  const cached = getCached(cacheKey);
   if (cached) return res.json(cached);
 
   try {
@@ -164,7 +177,7 @@ router.get('/world/on-this-day', async (req, res) => {
       .filter((e) => e.text);
 
     const out = { month: m, day: d, events, source: 'Wikipedia' };
-    setCached(cacheKey, out);
+    setCached(cacheKey, out, 6 * 60 * 60 * 1000);
     return res.json(out);
   } catch {
     return res.status(502).json({ error: 'Could not reach Wikipedia On This Day API.' });
@@ -172,28 +185,19 @@ router.get('/world/on-this-day', async (req, res) => {
 });
 
 router.get('/world/storage', (req, res) => {
-  let dbBytes = 0;
-  try {
-    const p = path.join(DATA_DIR, 'diary.db');
-    if (fs.existsSync(p)) dbBytes = fs.statSync(p).size;
-  } catch {
-    dbBytes = 0;
-  }
-
-  let uploadsBytes = 0;
-  try {
-    if (fs.existsSync(UPLOADS_DIR)) {
-      for (const f of fs.readdirSync(UPLOADS_DIR)) {
-        const fp = path.join(UPLOADS_DIR, f);
-        try {
-          if (fs.statSync(fp).isFile()) uploadsBytes += fs.statSync(fp).size;
-        } catch {
-          // ignore
-        }
+  // Scope strictly to this user via indexed SQL SUM (never scans other users' files on disk!)
+  const uploadsBytes = getUserStorageBytes(req.user.id);
+  let avatarBytes = 0;
+  if (req.user.avatar_url && req.user.avatar_url.startsWith('/uploads/')) {
+    const safeAvatar = path.basename(req.user.avatar_url.replace('/uploads/', ''));
+    const full = path.join(UPLOADS_DIR, safeAvatar);
+    if (full.startsWith(UPLOADS_DIR) && fs.existsSync(full)) {
+      try {
+        avatarBytes = fs.statSync(full).size;
+      } catch {
+        avatarBytes = 0;
       }
     }
-  } catch {
-    uploadsBytes = 0;
   }
 
   const totalEntries = db.prepare(`SELECT COUNT(*) AS c FROM entries WHERE user_id = ? AND deleted_at IS NULL`).get(req.user.id).c;
@@ -201,11 +205,16 @@ router.get('/world/storage', (req, res) => {
   const totalTags = db.prepare(`SELECT COUNT(*) AS c FROM tags WHERE user_id = ?`).get(req.user.id).c;
   const totalImages = db.prepare(`SELECT COUNT(*) AS c FROM attachments WHERE user_id = ? AND mime_type LIKE 'image/%'`).get(req.user.id).c;
   const totalAudio = db.prepare(`SELECT COUNT(*) AS c FROM attachments WHERE user_id = ? AND mime_type LIKE 'audio/%'`).get(req.user.id).c;
+  const textBytes = Number(
+    db
+      .prepare(`SELECT COALESCE(SUM(length(title) + length(body) + length(body_html)), 0) AS b FROM entries WHERE user_id = ?`)
+      .get(req.user.id)?.b || 0
+  );
   const lastRow = db.prepare(`SELECT updated_at FROM entries WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1`).get(req.user.id);
 
   return res.json({
-    dbBytes: Number(dbBytes),
-    uploadsBytes: Number(uploadsBytes),
+    dbBytes: textBytes,
+    uploadsBytes: uploadsBytes + avatarBytes,
     totalEntries: Number(totalEntries),
     trashedEntries: Number(trashedEntries),
     totalTags: Number(totalTags),

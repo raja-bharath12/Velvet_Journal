@@ -3,6 +3,7 @@ import type {
   Attachment,
   AuditLog,
   DayLockStatus,
+  DriveStatus,
   Entry,
   GalleryImage,
   GeocodeCity,
@@ -138,7 +139,24 @@ export const api = {
     return request<GoogleAuthStatus>('/api/auth/google/status');
   },
 
-  getGoogleStartUrl: (intent: 'login' | 'link') => `${getApiBase()}/api/auth/google/start?intent=${intent}`,
+  getGoogleStartUrl: (intent: 'login' | 'link' | 'drive') => `${getApiBase()}/api/auth/google/start?intent=${intent}`,
+
+  getDriveStatus: (): Promise<DriveStatus> =>
+    useOffline
+      ? Promise.resolve({
+          configured: false,
+          connected: false,
+          email: null,
+          scope: 'https://www.googleapis.com/auth/drive.appdata',
+          redirectUri: '',
+        })
+      : request<DriveStatus>('/api/drive/status'),
+
+  getDriveAccessToken: (): Promise<{ accessToken: string; expiresIn: number; email: string | null }> =>
+    request('/api/drive/token', { method: 'POST' }),
+
+  disconnectDrive: (): Promise<{ ok: boolean }> =>
+    request('/api/drive/disconnect', { method: 'POST' }),
 
   linkGoogle: (email?: string) =>
     useOffline ? offlineApi.linkGoogle(email) : request<{ user: User }>('/api/profile/link-google', { method: 'POST', body: JSON.stringify({ email }) }),

@@ -17,7 +17,7 @@ function securityHeaders(_req, res, next) {
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob: https:",
     "media-src 'self' data: blob:",
-    "connect-src 'self' https://api.open-meteo.com https://geocoding-api.open-meteo.com https://en.wikipedia.org",
+    "connect-src 'self' https://www.googleapis.com https://api.open-meteo.com https://geocoding-api.open-meteo.com https://en.wikipedia.org",
   ].join('; ');
 
   res.setHeader('Content-Security-Policy', csp);

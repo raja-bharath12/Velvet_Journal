@@ -10,12 +10,13 @@ const {
   getOrCreateDefaultUser,
   safeUser,
   getSettings,
+  getUserStorageBytes,
   removeUploadedFile,
   logAudit,
 } = require('../db');
 const {
-  hashSecret,
-  verifySecret,
+  hashSecretAsync,
+  verifySecretAsync,
   validatePasswordStrength,
   createSession,
   clearSessionCookie,
@@ -59,12 +60,13 @@ const uploadAvatar = multer({
   },
 });
 
-function verifyPinWithLockout(user, pin, req) {
+async function verifyPinWithLockout(user, pin, req) {
   const lockedSec = checkPinLockout(user.id);
   if (lockedSec !== null) {
     return { ok: false, status: 429, error: `Too many wrong PIN attempts. Try again in ${lockedSec}s.`, retryAfterSec: lockedSec };
   }
-  if (!pin || !/^\d{4}$/.test(pin) || !verifySecret(pin, user.pin_hash)) {
+  const ok = Boolean(pin && /^\d{4}$/.test(pin) && (await verifySecretAsync(pin, user.pin_hash)));
+  if (!ok) {
     const fail = recordPinFailure(user.id);
     if (fail.lockedOut) {
       logAudit(user.id, 'PIN_LOCKOUT', `Locked for ${fail.lockoutSec}s after ${fail.fails} failures`, req);
@@ -112,7 +114,7 @@ router.post('/auth/guest', authLimiter, (req, res) => {
   });
 });
 
-router.post('/auth/register', authLimiter, (req, res) => {
+router.post('/auth/register', authLimiter, async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const name = String(req.body?.name || '').trim().slice(0, 80);
@@ -128,9 +130,10 @@ router.post('/auth/register', authLimiter, (req, res) => {
     return res.status(409).json({ error: 'An account with this email already exists.' });
   }
 
+  const passwordHash = await hashSecretAsync(password);
   const user = createFreshUser({
     email,
-    passwordHash: hashSecret(password),
+    passwordHash,
     name,
     isGuest: 0,
     seed: false,
@@ -147,11 +150,12 @@ router.post('/auth/register', authLimiter, (req, res) => {
   });
 });
 
-router.post('/auth/login', authLimiter, (req, res) => {
+router.post('/auth/login', authLimiter, async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const user = db.prepare(`SELECT * FROM users WHERE email = ?`).get(email);
-  if (!user || !verifySecret(password, user.password_hash)) {
+  const valid = user ? await verifySecretAsync(password, user.password_hash) : false;
+  if (!user || !valid) {
     if (user) logAudit(user.id, 'LOGIN_FAIL', 'Invalid password attempt', req);
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
@@ -223,6 +227,13 @@ router.post('/profile/avatar', requireAuth, requireUnlocked, (req, res) => {
       removeUploadedFile(req.file.filename);
       return res.status(400).json({ error: 'Invalid or corrupted image file signature.' });
     }
+    const maxBytes = config.maxUserStorageMb * 1024 * 1024;
+    if (getUserStorageBytes(req.user.id) + req.file.size > maxBytes) {
+      removeUploadedFile(req.file.filename);
+      return res.status(413).json({
+        error: `Storage limit reached (${config.maxUserStorageMb} MB). Use Encrypted Google Drive Sync for more space.`,
+      });
+    }
 
     if (req.user.avatar_url && req.user.avatar_url.startsWith('/uploads/')) {
       removeUploadedFile(req.user.avatar_url.replace('/uploads/', ''));
@@ -277,9 +288,9 @@ router.post('/profile/unlink-google', requireAuth, requireUnlocked, (req, res) =
   return res.json({ user: safeUser(updated, req.session) });
 });
 
-router.delete('/profile', requireAuth, requireUnlocked, (req, res) => {
+router.delete('/profile', requireAuth, requireUnlocked, async (req, res) => {
   if (req.user.pin_enabled && req.user.pin_hash) {
-    const check = verifyPinWithLockout(req.user, String(req.body?.pin || '').trim(), req);
+    const check = await verifyPinWithLockout(req.user, String(req.body?.pin || '').trim(), req);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
   }
   const attachments = db.prepare(`SELECT filename FROM attachments WHERE user_id = ?`).all(req.user.id);
@@ -319,13 +330,13 @@ router.delete('/sessions/:id', requireAuth, requireUnlocked, (req, res) => {
   return res.json({ ok: true, activeSessions, signedOutCurrent: targetId === req.session.id });
 });
 
-router.post('/security/password', requireAuth, requireUnlocked, authLimiter, (req, res) => {
+router.post('/security/password', requireAuth, requireUnlocked, authLimiter, async (req, res) => {
   const currentPassword = String(req.body?.currentPassword || '');
   const newPassword = String(req.body?.newPassword || '');
   if (!req.user.email || !req.user.password_hash) {
     return res.status(400).json({ error: 'Password changes are only available for email accounts.' });
   }
-  if (!verifySecret(currentPassword, req.user.password_hash)) {
+  if (!(await verifySecretAsync(currentPassword, req.user.password_hash))) {
     logAudit(req.user.id, 'PASSWORD_CHANGE_FAIL', 'Wrong current password', req);
     return res.status(403).json({ error: 'Current password is incorrect.' });
   }
@@ -333,7 +344,7 @@ router.post('/security/password', requireAuth, requireUnlocked, authLimiter, (re
   if (pwErr) return res.status(400).json({ error: pwErr });
 
   db.prepare(`UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`).run(
-    hashSecret(newPassword),
+    await hashSecretAsync(newPassword),
     new Date().toISOString(),
     req.user.id
   );
@@ -343,7 +354,7 @@ router.post('/security/password', requireAuth, requireUnlocked, authLimiter, (re
   return res.json({ ok: true });
 });
 
-router.post('/security/pin', requireAuth, requireUnlocked, (req, res) => {
+router.post('/security/pin', requireAuth, requireUnlocked, async (req, res) => {
   const pin = String(req.body?.pin || '').trim();
   const currentPin = String(req.body?.currentPin || '').trim();
   if (!/^\d{4}$/.test(pin)) {
@@ -351,10 +362,10 @@ router.post('/security/pin', requireAuth, requireUnlocked, (req, res) => {
   }
   const isChanging = Boolean(req.user.pin_enabled && req.user.pin_hash);
   if (isChanging) {
-    const check = verifyPinWithLockout(req.user, currentPin, req);
+    const check = await verifyPinWithLockout(req.user, currentPin, req);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
   }
-  const pinHash = hashSecret(pin);
+  const pinHash = await hashSecretAsync(pin);
   db.prepare(`UPDATE users SET pin_hash = ?, pin_enabled = 1, updated_at = ? WHERE id = ?`).run(
     pinHash,
     new Date().toISOString(),
@@ -368,10 +379,10 @@ router.post('/security/pin', requireAuth, requireUnlocked, (req, res) => {
   return res.json({ user: safeUser(updated, session) });
 });
 
-router.post('/security/pin/disable', requireAuth, requireUnlocked, (req, res) => {
+router.post('/security/pin/disable', requireAuth, requireUnlocked, async (req, res) => {
   const pin = String(req.body?.pin || '').trim();
   if (req.user.pin_enabled && req.user.pin_hash) {
-    const check = verifyPinWithLockout(req.user, pin, req);
+    const check = await verifyPinWithLockout(req.user, pin, req);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
   }
   db.prepare(`UPDATE users SET pin_hash = NULL, pin_enabled = 0, updated_at = ? WHERE id = ?`).run(
@@ -385,13 +396,13 @@ router.post('/security/pin/disable', requireAuth, requireUnlocked, (req, res) =>
   return res.json({ user: safeUser(updated, session) });
 });
 
-router.post('/security/pin/verify', requireAuth, (req, res) => {
+router.post('/security/pin/verify', requireAuth, async (req, res) => {
   const pin = String(req.body?.pin || '').trim();
   if (!req.user.pin_enabled || !req.user.pin_hash) {
     db.prepare(`UPDATE sessions SET is_locked = 0 WHERE id = ?`).run(req.session.id);
     return res.json({ ok: true, settings: getSettings(req.user.id) });
   }
-  const check = verifyPinWithLockout(req.user, pin, req);
+  const check = await verifyPinWithLockout(req.user, pin, req);
   if (!check.ok) {
     return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
   }

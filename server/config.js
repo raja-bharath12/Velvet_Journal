@@ -65,7 +65,10 @@ const config = {
     ? String(process.env.COOKIE_SAMESITE).toLowerCase()
     : 'lax',
   sessionTtlDays: toNum(process.env.SESSION_TTL_DAYS, 30, 1, 365),
+  auditRetentionDays: toNum(process.env.AUDIT_RETENTION_DAYS, 90, 7, 3650),
+  maxUserStorageMb: toNum(process.env.MAX_USER_STORAGE_MB, 500, 10, 50000),
   allowGuestMode: toBool(process.env.ALLOW_GUEST_MODE, true),
+  tokenEncryptionKey: String(process.env.TOKEN_ENCRYPTION_KEY || '').trim(),
   allowedOrigins: new Set([...DEFAULT_ORIGINS, ...extraOrigins]),
   rateLimitWindowMs: toNum(process.env.RATE_LIMIT_WINDOW_MS, 60 * 1000, 5000, 3600000),
   rateLimitMax: toNum(process.env.RATE_LIMIT_MAX, 300, 20, 10000),

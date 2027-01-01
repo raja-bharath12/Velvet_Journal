@@ -4,14 +4,18 @@ const { db, getOrCreateDefaultUser } = require('./db');
 
 const SESSION_COOKIE = 'vj_session';
 const LEGACY_COOKIE = 'pd_session';
+const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 
-// Hourly cleanup of expired sessions and stale OAuth PKCE states
+// Hourly cleanup of expired sessions, stale OAuth PKCE states, reset tokens, and old audit logs
 const cleanupTimer = setInterval(() => {
   try {
-    const nowIso = new Date().toISOString();
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    const auditCutoffIso = new Date(now - config.auditRetentionDays * 86400000).toISOString();
     db.prepare(`DELETE FROM sessions WHERE expires_at IS NOT NULL AND expires_at <= ?`).run(nowIso);
     db.prepare(`DELETE FROM oauth_states WHERE expires_at <= ?`).run(nowIso);
     db.prepare(`DELETE FROM lock_reset_tokens WHERE expires_at <= ?`).run(nowIso);
+    db.prepare(`DELETE FROM audit_logs WHERE created_at <= ?`).run(auditCutoffIso);
   } catch {
     // ignore cleanup tick errors
   }
@@ -33,6 +37,30 @@ function verifySecret(secret, stored) {
   const expected = Buffer.from(keyHex, 'hex');
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
+}
+
+function hashSecretAsync(secret) {
+  return new Promise((resolve, reject) => {
+    const salt = crypto.randomBytes(16).toString('hex');
+    crypto.scrypt(String(secret), salt, 64, (err, derived) => {
+      if (err) return reject(err);
+      resolve(`${salt}:${derived.toString('hex')}`);
+    });
+  });
+}
+
+function verifySecretAsync(secret, stored) {
+  return new Promise((resolve) => {
+    if (!stored || !secret) return resolve(false);
+    const parts = String(stored).split(':');
+    if (parts.length !== 2) return resolve(false);
+    const [salt, keyHex] = parts;
+    const expected = Buffer.from(keyHex, 'hex');
+    crypto.scrypt(String(secret), salt, 64, (err, derived) => {
+      if (err || derived.length !== expected.length) return resolve(false);
+      resolve(crypto.timingSafeEqual(derived, expected));
+    });
+  });
 }
 
 function validatePasswordStrength(password) {
@@ -120,13 +148,17 @@ function attachSession(req, res, next) {
       } else {
         const user = db.prepare(`SELECT * FROM users WHERE id = ?`).get(session.user_id);
         if (user) {
-          const now = new Date();
-          const newExpires = new Date(now.getTime() + config.sessionTtlDays * 86400000).toISOString();
-          db.prepare(`UPDATE sessions SET last_active_at = ?, expires_at = ? WHERE id = ?`).run(
-            now.toISOString(),
-            newExpires,
-            session.id
-          );
+          const nowMs = Date.now();
+          const lastMs = session.last_active_at ? Date.parse(session.last_active_at) : 0;
+          // Throttle session write amplification: only UPDATE SQLite every 5 minutes
+          if (!lastMs || Number.isNaN(lastMs) || nowMs - lastMs >= SESSION_TOUCH_INTERVAL_MS) {
+            const newExpires = new Date(nowMs + config.sessionTtlDays * 86400000).toISOString();
+            db.prepare(`UPDATE sessions SET last_active_at = ?, expires_at = ? WHERE id = ?`).run(
+              new Date(nowMs).toISOString(),
+              newExpires,
+              session.id
+            );
+          }
           req.session = session;
           req.user = user;
           return next();
@@ -174,6 +206,8 @@ module.exports = {
   SESSION_COOKIE,
   hashSecret,
   verifySecret,
+  hashSecretAsync,
+  verifySecretAsync,
   validatePasswordStrength,
   hashToken,
   createSession,

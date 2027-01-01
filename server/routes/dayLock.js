@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('node:crypto');
 const config = require('../config');
 const { db, safeUser, logAudit } = require('../db');
-const { hashSecret, verifySecret, hashToken, requireAuth, requireUnlocked } = require('../auth');
+const { hashSecretAsync, verifySecretAsync, hashToken, requireAuth, requireUnlocked } = require('../auth');
 const { createRateLimiter } = require('../security');
 const { isValidDateKey, validateLockPassword, maskEmail } = require('../dayLock');
 const { getMailStatus, isMailConfigured, sendMail } = require('../mailer');
@@ -75,7 +75,7 @@ function resetDayLockFailures(userId) {
   db.prepare(`DELETE FROM day_lock_attempts WHERE user_id = ?`).run(userId);
 }
 
-function verifyDayLockPassword(user, password, req) {
+async function verifyDayLockPassword(user, password, req) {
   const lockedSec = checkDayLockLockout(user.id);
   if (lockedSec !== null) {
     return {
@@ -85,7 +85,8 @@ function verifyDayLockPassword(user, password, req) {
       retryAfterSec: lockedSec,
     };
   }
-  if (!password || !user.day_lock_hash || !verifySecret(password, user.day_lock_hash)) {
+  const valid = Boolean(password && user.day_lock_hash && (await verifySecretAsync(password, user.day_lock_hash)));
+  if (!valid) {
     const fail = recordDayLockFailure(user.id);
     if (fail.lockedOut) {
       logAudit(user.id, 'DAY_LOCK_LOCKOUT', `Locked for ${fail.lockoutSec}s after ${fail.fails} failures`, req);
@@ -130,7 +131,7 @@ router.get('/security/day-lock', (req, res) => {
   });
 });
 
-router.post('/security/day-lock/password', (req, res) => {
+router.post('/security/day-lock/password', async (req, res) => {
   const newPassword = String(req.body?.newPassword || '');
   const currentPassword = String(req.body?.currentPassword || '');
   const err = validateLockPassword(newPassword);
@@ -138,12 +139,12 @@ router.post('/security/day-lock/password', (req, res) => {
 
   const isChanging = Boolean(req.user.day_lock_enabled && req.user.day_lock_hash);
   if (isChanging) {
-    const check = verifyDayLockPassword(req.user, currentPassword, req);
+    const check = await verifyDayLockPassword(req.user, currentPassword, req);
     if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
   }
 
   db.prepare(`UPDATE users SET day_lock_hash = ?, day_lock_enabled = 1, updated_at = ? WHERE id = ?`).run(
-    hashSecret(newPassword),
+    await hashSecretAsync(newPassword),
     new Date().toISOString(),
     req.user.id
   );
@@ -155,7 +156,7 @@ router.post('/security/day-lock/password', (req, res) => {
   return res.json({ ok: true, user: safeUser(updated, session) });
 });
 
-router.post('/security/day-lock/toggle', (req, res) => {
+router.post('/security/day-lock/toggle', async (req, res) => {
   const dateKey = String(req.body?.date || '').trim();
   const locked = Boolean(req.body?.locked);
   const password = String(req.body?.password || '');
@@ -181,7 +182,7 @@ router.post('/security/day-lock/toggle', (req, res) => {
       .prepare(`SELECT 1 FROM session_unlocked_dates WHERE session_id = ? AND date_key = ?`)
       .get(req.session.id, dateKey);
     if (!unlockedNow) {
-      const check = verifyDayLockPassword(req.user, password, req);
+      const check = await verifyDayLockPassword(req.user, password, req);
       if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
     }
     db.prepare(`DELETE FROM locked_dates WHERE user_id = ? AND date_key = ?`).run(req.user.id, dateKey);
@@ -194,7 +195,7 @@ router.post('/security/day-lock/toggle', (req, res) => {
   return res.json({ ok: true, user: safeUser(updated, session) });
 });
 
-router.post('/security/day-lock/unlock', (req, res) => {
+router.post('/security/day-lock/unlock', async (req, res) => {
   const dateKey = String(req.body?.date || '').trim();
   const unlockAll = Boolean(req.body?.unlockAll);
   const password = String(req.body?.password || '');
@@ -202,7 +203,7 @@ router.post('/security/day-lock/unlock', (req, res) => {
   if (!unlockAll && !isValidDateKey(dateKey)) {
     return res.status(400).json({ error: 'Invalid date (expected YYYY-MM-DD).' });
   }
-  const check = verifyDayLockPassword(req.user, password, req);
+  const check = await verifyDayLockPassword(req.user, password, req);
   if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
 
   const nowIso = new Date().toISOString();
@@ -303,7 +304,7 @@ router.post('/security/day-lock/forgot', forgotLimiter, async (req, res) => {
   });
 });
 
-router.post('/security/day-lock/reset', (req, res) => {
+router.post('/security/day-lock/reset', async (req, res) => {
   const code = String(req.body?.code || '').replace(/\s+/g, '');
   const newPassword = String(req.body?.newPassword || '');
   if (!/^\d{6}$/.test(code)) {
@@ -337,7 +338,7 @@ router.post('/security/day-lock/reset', (req, res) => {
   const nowIso = new Date().toISOString();
   db.prepare(`UPDATE lock_reset_tokens SET used_at = ? WHERE id = ?`).run(nowIso, token.id);
   db.prepare(`UPDATE users SET day_lock_hash = ?, day_lock_enabled = 1, updated_at = ? WHERE id = ?`).run(
-    hashSecret(newPassword),
+    await hashSecretAsync(newPassword),
     nowIso,
     req.user.id
   );
@@ -395,7 +396,7 @@ function resetPastEditFailures(userId) {
   db.prepare(`DELETE FROM past_edit_lock_attempts WHERE user_id = ?`).run(userId);
 }
 
-function verifyPastEditPassword(user, password, req) {
+async function verifyPastEditPassword(user, password, req) {
   const lockedSec = checkPastEditLockout(user.id);
   if (lockedSec !== null) {
     return {
@@ -405,7 +406,8 @@ function verifyPastEditPassword(user, password, req) {
       retryAfterSec: lockedSec,
     };
   }
-  if (!password || !user.past_edit_lock_hash || !verifySecret(password, user.past_edit_lock_hash)) {
+  const valid = Boolean(password && user.past_edit_lock_hash && (await verifySecretAsync(password, user.past_edit_lock_hash)));
+  if (!valid) {
     const fail = recordPastEditFailure(user.id);
     if (fail.lockedOut) {
       logAudit(user.id, 'PAST_EDIT_LOCKOUT', `Locked for ${fail.lockoutSec}s`, req);
@@ -426,7 +428,7 @@ function verifyPastEditPassword(user, password, req) {
   return { ok: true };
 }
 
-router.post('/security/past-edit/password', (req, res) => {
+router.post('/security/past-edit/password', async (req, res) => {
   const newPassword = String(req.body?.newPassword || '');
   const currentPassword = String(req.body?.currentPassword || '');
   const err = validateLockPassword(newPassword);
@@ -434,12 +436,12 @@ router.post('/security/past-edit/password', (req, res) => {
 
   const isChanging = Boolean(req.user.past_edit_lock_enabled && req.user.past_edit_lock_hash);
   if (isChanging) {
-    const check = verifyPastEditPassword(req.user, currentPassword, req);
+    const check = await verifyPastEditPassword(req.user, currentPassword, req);
     if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
   }
 
   db.prepare(`UPDATE users SET past_edit_lock_hash = ?, past_edit_lock_enabled = 1, updated_at = ? WHERE id = ?`).run(
-    hashSecret(newPassword),
+    await hashSecretAsync(newPassword),
     new Date().toISOString(),
     req.user.id
   );
@@ -453,10 +455,10 @@ router.post('/security/past-edit/password', (req, res) => {
   return res.json({ ok: true, user: safeUser(updated, session) });
 });
 
-router.post('/security/past-edit/disable', (req, res) => {
+router.post('/security/past-edit/disable', async (req, res) => {
   const currentPassword = String(req.body?.currentPassword || '');
   if (req.user.past_edit_lock_enabled && req.user.past_edit_lock_hash) {
-    const check = verifyPastEditPassword(req.user, currentPassword, req);
+    const check = await verifyPastEditPassword(req.user, currentPassword, req);
     if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
   }
   db.prepare(`UPDATE users SET past_edit_lock_hash = NULL, past_edit_lock_enabled = 0, updated_at = ? WHERE id = ?`).run(
@@ -472,9 +474,9 @@ router.post('/security/past-edit/disable', (req, res) => {
   return res.json({ ok: true, user: safeUser(updated, session) });
 });
 
-router.post('/security/past-edit/unlock', (req, res) => {
+router.post('/security/past-edit/unlock', async (req, res) => {
   const password = String(req.body?.password || '');
-  const check = verifyPastEditPassword(req.user, password, req);
+  const check = await verifyPastEditPassword(req.user, password, req);
   if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
   db.prepare(`UPDATE sessions SET past_edit_unlocked = 1 WHERE id = ?`).run(req.session.id);
   logAudit(req.user.id, 'PAST_EDIT_UNLOCKED', req.session.device_label, req);
@@ -543,7 +545,7 @@ router.post('/security/past-edit/forgot', forgotLimiter, async (req, res) => {
   return res.json({ ok: true, maskedEmail: maskEmail(recipient), expiresInSec: 600 });
 });
 
-router.post('/security/past-edit/reset', (req, res) => {
+router.post('/security/past-edit/reset', async (req, res) => {
   const code = String(req.body?.code || '').replace(/\s+/g, '');
   const newPassword = String(req.body?.newPassword || '');
   if (!/^\d{6}$/.test(code)) return res.status(400).json({ error: 'Enter the 6-digit code from your email.' });
@@ -571,7 +573,7 @@ router.post('/security/past-edit/reset', (req, res) => {
   const nowIso = new Date().toISOString();
   db.prepare(`UPDATE lock_reset_tokens SET used_at = ? WHERE id = ?`).run(nowIso, token.id);
   db.prepare(`UPDATE users SET past_edit_lock_hash = ?, past_edit_lock_enabled = 1, updated_at = ? WHERE id = ?`).run(
-    hashSecret(newPassword),
+    await hashSecretAsync(newPassword),
     nowIso,
     req.user.id
   );

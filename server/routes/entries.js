@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('node:crypto');
 const path = require('node:path');
 const multer = require('multer');
+const config = require('../config');
 const {
   db,
   UPLOADS_DIR,
@@ -10,6 +11,8 @@ const {
   sanitizeHtml,
   stripHtml,
   hydrateEntry,
+  hydrateEntries,
+  getUserStorageBytes,
   removeUploadedFile,
 } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
@@ -115,15 +118,29 @@ router.get('/entries', (req, res) => {
   const lockedSet = getLockedDateSet(req.user.id);
   const unlockedSet = getUnlockedDateSet(req.session.id);
   const hasSearch = Boolean(search && String(search).trim());
-  const out = [];
+  const visibleRows = [];
   for (const r of rows) {
     const dk = dateKeyFromIso(r.entry_date);
     const isLocked = lockedSet.has(dk) && !unlockedSet.has(dk);
     // Prevent probing secret content of locked days via search keyword matching!
     if (hasSearch && isLocked) continue;
-    out.push(redactEntryIfLocked(hydrateEntry(r), lockedSet, unlockedSet));
+    visibleRows.push(r);
   }
-  return res.json({ entries: out });
+  const total = visibleRows.length;
+  const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : NaN;
+  const rawOffset = req.query.offset !== undefined ? Number(req.query.offset) : 0;
+  const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+  const slicedRows =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? visibleRows.slice(offset, offset + Math.min(500, Math.floor(rawLimit)))
+      : offset > 0
+      ? visibleRows.slice(offset)
+      : visibleRows;
+
+  // Batch-hydrate tags & attachments in 2 queries total (eliminates N+1!)
+  const hydrated = hydrateEntries(slicedRows);
+  const out = hydrated.map((entry) => redactEntryIfLocked(entry, lockedSet, unlockedSet));
+  return res.json({ entries: out, total, hasMore: offset + out.length < total });
 });
 
 router.get('/entries/on-this-day', (req, res) => {
@@ -147,7 +164,8 @@ router.get('/entries/on-this-day', (req, res) => {
   sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
   const sixMonthKey = `${sixMonthsAgo.getFullYear()}-${pad(sixMonthsAgo.getMonth() + 1)}-${pad(sixMonthsAgo.getDate())}`;
 
-  const matched = [];
+  const matchedRows = [];
+  const reasons = [];
   const lockedSet = getLockedDateSet(req.user.id);
   const unlockedSet = getUnlockedDateSet(req.session.id);
   for (const r of rows) {
@@ -156,14 +174,18 @@ router.get('/entries/on-this-day', (req, res) => {
     const mmdd = dKey.slice(5, 10);
     const yearDiff = Number(todayKey.slice(0, 4)) - Number(dKey.slice(0, 4));
     if (mmdd === todayMmDd && yearDiff >= 1) {
-      matched.push({ ...hydrateEntry(r), reason: `${yearDiff} year${yearDiff === 1 ? '' : 's'} ago` });
+      matchedRows.push(r);
+      reasons.push(`${yearDiff} year${yearDiff === 1 ? '' : 's'} ago`);
     } else if (more && dKey === oneMonthKey) {
-      matched.push({ ...hydrateEntry(r), reason: '1 month ago' });
+      matchedRows.push(r);
+      reasons.push('1 month ago');
     } else if (more && dKey === sixMonthKey) {
-      matched.push({ ...hydrateEntry(r), reason: '6 months ago' });
+      matchedRows.push(r);
+      reasons.push('6 months ago');
     }
   }
-  return res.json({ entries: matched });
+  const hydrated = hydrateEntries(matchedRows);
+  return res.json({ entries: hydrated.map((e, i) => ({ ...e, reason: reasons[i] })) });
 });
 
 router.get('/entries/:id', (req, res) => {
@@ -430,19 +452,28 @@ router.post('/entries/:id/attachments', (req, res) => {
   upload.array('files', 10)(req, res, (err) => {
     if (err) return res.status(400).json({ error: err.message || 'Upload failed' });
     const files = req.files || [];
+    const maxBytes = config.maxUserStorageMb * 1024 * 1024;
+    let usedBytes = getUserStorageBytes(req.user.id);
     const insert = db.prepare(`
       INSERT INTO attachments (id, user_id, entry_id, filename, original_name, mime_type, size, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const nowIso = new Date().toISOString();
     const created = [];
+    let quotaExceeded = false;
     for (const f of files) {
       if (!hasValidMagicBytes(f.path, f.mimetype)) {
         removeUploadedFile(f.filename);
         continue;
       }
+      if (usedBytes + f.size > maxBytes) {
+        removeUploadedFile(f.filename);
+        quotaExceeded = true;
+        continue;
+      }
       const id = crypto.randomUUID();
       insert.run(id, req.user.id, entry.id, f.filename, f.originalname, f.mimetype, f.size, nowIso);
+      usedBytes += f.size;
       created.push({
         id,
         entryId: entry.id,
@@ -456,10 +487,15 @@ router.post('/entries/:id/attachments', (req, res) => {
       });
     }
     if (files.length > 0 && created.length === 0) {
+      if (quotaExceeded) {
+        return res.status(413).json({
+          error: `Storage limit reached (${config.maxUserStorageMb} MB). Enable Encrypted Google Drive Sync to keep uploading.`,
+        });
+      }
       return res.status(400).json({ error: 'Uploaded file signature did not match its declared image/audio type.' });
     }
     db.prepare(`UPDATE entries SET updated_at = ? WHERE id = ?`).run(nowIso, entry.id);
-    return res.status(201).json({ attachments: created });
+    return res.status(201).json({ attachments: created, quotaExceeded });
   });
 });
 
@@ -499,8 +535,21 @@ router.get('/gallery', (req, res) => {
     return !(lockedSet.has(dk) && !unlockedSet.has(dk));
   });
 
+  const total = visible.length;
+  const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : NaN;
+  const rawOffset = req.query.offset !== undefined ? Number(req.query.offset) : 0;
+  const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+  const page =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? visible.slice(offset, offset + Math.min(500, Math.floor(rawLimit)))
+      : offset > 0
+      ? visible.slice(offset)
+      : visible;
+
   return res.json({
-    images: visible.map((r) => ({
+    total,
+    hasMore: offset + page.length < total,
+    images: page.map((r) => ({
       id: r.id,
       entryId: r.entry_id,
       url: `/uploads/${r.filename}`,

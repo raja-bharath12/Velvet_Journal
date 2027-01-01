@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Calendar, Globe, Image as ImageIcon, Lock, Menu, Plus, SlidersHorizontal, X } from 'lucide-react';
 import { api, isOfflineMode, setOnLockedHandler } from './api';
+import { lockDriveVault, scheduleDriveSync } from './driveSync';
 import { AuthScreen } from './components/AuthScreen';
 import { CalendarView } from './components/CalendarView';
 import { DayLockModal, type DayLockModalMode } from './components/DayLockModal';
@@ -119,6 +120,7 @@ export const App: React.FC = () => {
   // Global 423 Locked handler — immediately displays PIN lock gate!
   useEffect(() => {
     setOnLockedHandler(() => {
+      lockDriveVault();
       setUser((prev) => (prev ? { ...prev, isLocked: true } : prev));
     });
     return () => setOnLockedHandler(null);
@@ -183,6 +185,7 @@ export const App: React.FC = () => {
 
   const loadEntries = useCallback(async () => {
     if (!settings) return;
+    const isUnfiltered = !debouncedSearch && activeView !== 'tag' && activeView !== 'deleted' && !filterDate;
     const res = await api.getEntries({
       search: debouncedSearch || undefined,
       tagId: activeView === 'tag' && selectedTagId ? selectedTagId : undefined,
@@ -191,8 +194,9 @@ export const App: React.FC = () => {
       order: settings.entryOrder,
     });
     setEntries(res.entries);
-    if (activeView !== 'deleted') {
-      setAllEntriesForCal((prev) => (debouncedSearch || activeView === 'tag' || filterDate ? prev : res.entries));
+    if (isUnfiltered) {
+      // Avoid double-fetching the entire entry list when feed is unfiltered!
+      setAllEntriesForCal(res.entries);
     }
   }, [settings, debouncedSearch, activeView, selectedTagId, filterDate]);
 
@@ -221,8 +225,16 @@ export const App: React.FC = () => {
   }, [settings?.showOnThisDay, settings?.moreOnThisDay]);
 
   const refreshAll = useCallback(async () => {
-    await Promise.all([loadTags(), loadEntries(), loadAllForCalendar(), loadGallery(), loadStats(), loadOnThisDay()]);
-  }, [loadTags, loadEntries, loadAllForCalendar, loadGallery, loadStats, loadOnThisDay]);
+    const isFiltered = Boolean(debouncedSearch) || activeView === 'tag' || activeView === 'deleted' || Boolean(filterDate);
+    await Promise.all([
+      loadTags(),
+      loadEntries(),
+      ...(isFiltered ? [loadAllForCalendar()] : []),
+      loadGallery(),
+      loadStats(),
+      loadOnThisDay(),
+    ]);
+  }, [debouncedSearch, activeView, filterDate, loadTags, loadEntries, loadAllForCalendar, loadGallery, loadStats, loadOnThisDay]);
 
   const [autoLockMin, setAutoLockMin] = useState<number>(() => {
     const raw = Number(localStorage.getItem('vj_autolock_min') ?? '2');
@@ -242,6 +254,8 @@ export const App: React.FC = () => {
 
   const handleLockNow = useCallback(
     async (reason = 'manual') => {
+      // Always wipe in-memory Google Drive vault key & short-lived access token immediately on lock
+      lockDriveVault();
       const hasAnyLock = Boolean(
         user?.pinEnabled ||
           (user?.unlockedDates || []).length > 0 ||
@@ -323,7 +337,8 @@ export const App: React.FC = () => {
     };
 
     const onPageHide = () => {
-      // Immediately clear unlocked days, past-edit unlocks, and PIN unlock on tab close/refresh!
+      // Immediately wipe Drive Vault key + clear unlocked days, past-edit unlocks, and PIN unlock on tab close/refresh!
+      lockDriveVault();
       void api.lockAllNow('pagehide', true).catch(() => {});
     };
 
@@ -360,6 +375,7 @@ export const App: React.FC = () => {
         setEntries((prev) => [res.entry, ...prev]);
         setAllEntriesForCal((prev) => [res.entry, ...prev]);
         void loadStats();
+        scheduleDriveSync();
         return res.entry;
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Could not create entry', true);
@@ -378,7 +394,11 @@ export const App: React.FC = () => {
       const reason = qs.get('reason');
       if (googleState === 'success') notify(`Signed in with Google${email ? ` (${email})` : ''}`);
       else if (googleState === 'linked') notify(`Google account linked${email ? ` (${email})` : ''}`);
-      else if (googleState === 'unconfigured') notify(reason || 'Add Google OAuth keys to .env to connect Google.', true);
+      else if (googleState === 'drive_connected') {
+        notify(`Google Drive connected${email ? ` (${email})` : ''} — set a Vault Password to start encrypted sync!`);
+        setSettingsSection('data');
+        setSettingsOpen(true);
+      } else if (googleState === 'unconfigured') notify(reason || 'Add Google OAuth keys to .env to connect Google.', true);
       else if (googleState === 'error') notify(reason || 'Google sign-in failed.', true);
       window.history.replaceState({}, '', '/');
     }
@@ -444,8 +464,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!user || !settings || user.isLocked) return;
     void loadTags();
-    void loadAllForCalendar();
     void loadGallery();
+    if (debouncedSearch || activeView === 'tag' || activeView === 'deleted' || filterDate) {
+      void loadAllForCalendar();
+    }
   }, [user?.id, user?.isLocked]);
 
   useEffect(() => {
@@ -471,6 +493,7 @@ export const App: React.FC = () => {
     try {
       const res = await api.updateSettings(patch);
       setSettings(res.settings);
+      scheduleDriveSync();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Failed to save setting', true);
     }
@@ -480,6 +503,7 @@ export const App: React.FC = () => {
     try {
       const res = await api.resetFormatting();
       setSettings(res.settings);
+      scheduleDriveSync();
       notify('Formatting reset');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Reset failed', true);
@@ -492,6 +516,7 @@ export const App: React.FC = () => {
     void loadTags();
     void loadGallery();
     void loadStats();
+    scheduleDriveSync();
   };
 
   const handleEntryDuplicated = (copy: Entry) => {
@@ -499,12 +524,14 @@ export const App: React.FC = () => {
     setAllEntriesForCal((prev) => [copy, ...prev]);
     setSelectedEntryId(copy.id);
     void loadStats();
+    scheduleDriveSync();
   };
 
   const handleEntryRemoved = (id: string) => {
     setEntries((prev) => prev.filter((e) => e.id !== id));
     setAllEntriesForCal((prev) => prev.filter((e) => e.id !== id));
     if (selectedEntryId === id) setSelectedEntryId(null);
+    scheduleDriveSync();
   };
 
   const handleSaveTag = async (payload: { name: string; color: string }, id?: string) => {
@@ -527,6 +554,7 @@ export const App: React.FC = () => {
       notify('Tag created');
     }
     await Promise.all([loadTags(), loadEntries(), loadAllForCalendar(), loadStats()]);
+    scheduleDriveSync();
   };
 
   const handleDeleteTag = async (tag: Tag) => {
@@ -537,6 +565,7 @@ export const App: React.FC = () => {
       setActiveView('entries');
     }
     await Promise.all([loadTags(), loadEntries(), loadStats()]);
+    scheduleDriveSync();
     notify('Tag deleted');
   };
 
@@ -934,6 +963,7 @@ export const App: React.FC = () => {
         onResetFormatting={handleResetFormatting}
         onUserUpdated={setUser}
         onSignedOut={() => {
+          lockDriveVault();
           setSettingsOpen(false);
           setUser(null);
           setSettings(null);
@@ -1051,6 +1081,7 @@ export const App: React.FC = () => {
               setPinMode(null);
             } else if (pinMode === 'confirm-delete') {
               await api.deleteAccount(pin);
+              lockDriveVault();
               setPinMode(null);
               setSettingsOpen(false);
               setUser(null);

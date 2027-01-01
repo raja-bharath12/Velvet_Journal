@@ -16,6 +16,7 @@ const db = new DatabaseSync(DB_PATH);
 
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA busy_timeout = 5000;');
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
@@ -194,9 +195,13 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_entries_user_date ON entries(user_id, entry_date DESC);
+  CREATE INDEX IF NOT EXISTS idx_entries_user_updated ON entries(user_id, updated_at DESC);
   CREATE INDEX IF NOT EXISTS idx_entries_user_deleted ON entries(user_id, deleted_at);
   CREATE INDEX IF NOT EXISTS idx_attachments_entry ON attachments(entry_id);
+  CREATE INDEX IF NOT EXISTS idx_attachments_user ON attachments(user_id);
+  CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag_id);
   CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
+  CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
   CREATE INDEX IF NOT EXISTS idx_audit_user_time ON audit_logs(user_id, created_at DESC);
 `);
 
@@ -219,6 +224,15 @@ if (!userCols.includes('past_edit_lock_hash')) {
 }
 if (!userCols.includes('past_edit_lock_enabled')) {
   db.exec(`ALTER TABLE users ADD COLUMN past_edit_lock_enabled INTEGER NOT NULL DEFAULT 0;`);
+}
+if (!userCols.includes('google_drive_connected')) {
+  db.exec(`ALTER TABLE users ADD COLUMN google_drive_connected INTEGER NOT NULL DEFAULT 0;`);
+}
+if (!userCols.includes('google_drive_email')) {
+  db.exec(`ALTER TABLE users ADD COLUMN google_drive_email TEXT;`);
+}
+if (!userCols.includes('google_drive_refresh_token_enc')) {
+  db.exec(`ALTER TABLE users ADD COLUMN google_drive_refresh_token_enc TEXT;`);
 }
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;`);
 
@@ -492,6 +506,8 @@ function safeUser(user, session = null) {
     googleLinked: Boolean(user.google_linked && user.google_sub),
     googleEmail: user.google_email,
     googlePicture: user.google_picture || null,
+    googleDriveConnected: Boolean(user.google_drive_connected && user.google_drive_refresh_token_enc),
+    googleDriveEmail: user.google_drive_email || null,
     pinEnabled: Boolean(user.pin_enabled),
     dayLockEnabled: Boolean(user.day_lock_enabled && user.day_lock_hash),
     pastEditLockEnabled: Boolean(user.past_edit_lock_enabled && user.past_edit_lock_hash),
@@ -544,67 +560,120 @@ function getSettings(userId) {
   return formatSettings(row);
 }
 
+function hydrateEntries(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const tagMap = new Map();
+  const attMap = new Map();
+  const ids = rows.map((r) => r.id);
+
+  // Chunk queries cleanly to stay well below SQLite's variable limit (32,766)
+  const CHUNK = 500;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const slice = ids.slice(i, i + CHUNK);
+    const ph = slice.map(() => '?').join(',');
+    const tagRows = db
+      .prepare(`
+        SELECT et.entry_id, t.id, t.name, t.color, t.created_at
+        FROM tags t
+        INNER JOIN entry_tags et ON et.tag_id = t.id
+        WHERE et.entry_id IN (${ph})
+        ORDER BY t.name ASC
+      `)
+      .all(...slice);
+    for (const t of tagRows) {
+      let arr = tagMap.get(t.entry_id);
+      if (!arr) {
+        arr = [];
+        tagMap.set(t.entry_id, arr);
+      }
+      arr.push({ id: t.id, name: t.name, color: t.color, createdAt: t.created_at });
+    }
+
+    const attRows = db
+      .prepare(`
+        SELECT id, entry_id, filename, original_name, mime_type, size, created_at
+        FROM attachments
+        WHERE entry_id IN (${ph})
+        ORDER BY created_at ASC
+      `)
+      .all(...slice);
+    for (const a of attRows) {
+      let arr = attMap.get(a.entry_id);
+      if (!arr) {
+        arr = [];
+        attMap.set(a.entry_id, arr);
+      }
+      arr.push({
+        id: a.id,
+        entryId: a.entry_id,
+        url: `/uploads/${a.filename}`,
+        filename: a.filename,
+        originalName: a.original_name,
+        mimeType: a.mime_type,
+        kind: String(a.mime_type || '').startsWith('audio/') ? 'audio' : 'image',
+        size: a.size,
+        createdAt: a.created_at,
+      });
+    }
+  }
+
+  return rows.map((row) => {
+    const bodyHtml = row.body_html && row.body_html.trim() ? row.body_html : plainToHtml(row.body);
+    const weather =
+      row.weather_temp !== null && row.weather_temp !== undefined
+        ? {
+            tempC: Number(row.weather_temp),
+            label: row.weather_label || '',
+            icon: row.weather_icon || '🌡️',
+            city: row.weather_city || '',
+          }
+        : null;
+
+    return {
+      id: row.id,
+      title: row.title,
+      body: row.body,
+      bodyHtml,
+      mood: row.mood === null ? null : Number(row.mood),
+      weather,
+      entryDate: row.entry_date,
+      isPinned: Boolean(row.is_pinned),
+      isFavorite: Boolean(row.is_favorite),
+      deletedAt: row.deleted_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      tags: tagMap.get(row.id) || [],
+      attachments: attMap.get(row.id) || [],
+    };
+  });
+}
+
 function hydrateEntry(row) {
   if (!row) return null;
-  const tags = db
-    .prepare(`
-      SELECT t.id, t.name, t.color, t.created_at
-      FROM tags t
-      INNER JOIN entry_tags et ON et.tag_id = t.id
-      WHERE et.entry_id = ?
-      ORDER BY t.name ASC
-    `)
-    .all(row.id)
-    .map((t) => ({ id: t.id, name: t.name, color: t.color, createdAt: t.created_at }));
+  return hydrateEntries([row])[0] || null;
+}
 
-  const attachments = db
-    .prepare(`
-      SELECT id, entry_id, filename, original_name, mime_type, size, created_at
-      FROM attachments
-      WHERE entry_id = ?
-      ORDER BY created_at ASC
-    `)
-    .all(row.id)
-    .map((a) => ({
-      id: a.id,
-      entryId: a.entry_id,
-      url: `/uploads/${a.filename}`,
-      filename: a.filename,
-      originalName: a.original_name,
-      mimeType: a.mime_type,
-      kind: String(a.mime_type || '').startsWith('audio/') ? 'audio' : 'image',
-      size: a.size,
-      createdAt: a.created_at,
-    }));
+function getUserStorageBytes(userId) {
+  const row = db
+    .prepare(`SELECT COALESCE(SUM(size), 0) AS total FROM attachments WHERE user_id = ?`)
+    .get(userId);
+  return Number(row?.total || 0);
+}
 
-  const bodyHtml = row.body_html && row.body_html.trim() ? row.body_html : plainToHtml(row.body);
-
-  const weather =
-    row.weather_temp !== null && row.weather_temp !== undefined
-      ? {
-          tempC: Number(row.weather_temp),
-          label: row.weather_label || '',
-          icon: row.weather_icon || '🌡️',
-          city: row.weather_city || '',
-        }
-      : null;
-
-  return {
-    id: row.id,
-    title: row.title,
-    body: row.body,
-    bodyHtml,
-    mood: row.mood === null ? null : Number(row.mood),
-    weather,
-    entryDate: row.entry_date,
-    isPinned: Boolean(row.is_pinned),
-    isFavorite: Boolean(row.is_favorite),
-    deletedAt: row.deleted_at,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    tags,
-    attachments,
-  };
+function withTransaction(fn) {
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const result = fn();
+    db.exec('COMMIT;');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {
+      // ignore rollback error
+    }
+    throw err;
+  }
 }
 
 function removeUploadedFile(filename) {
@@ -635,6 +704,9 @@ module.exports = {
   getSettings,
   formatSettings,
   hydrateEntry,
+  hydrateEntries,
+  getUserStorageBytes,
+  withTransaction,
   removeUploadedFile,
   logAudit,
 };

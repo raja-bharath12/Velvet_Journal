@@ -252,15 +252,6 @@ if (!userCols.includes('past_edit_lock_hash')) {
 if (!userCols.includes('past_edit_lock_enabled')) {
   db.exec(`ALTER TABLE users ADD COLUMN past_edit_lock_enabled INTEGER NOT NULL DEFAULT 0;`);
 }
-if (!userCols.includes('google_drive_connected')) {
-  db.exec(`ALTER TABLE users ADD COLUMN google_drive_connected INTEGER NOT NULL DEFAULT 0;`);
-}
-if (!userCols.includes('google_drive_email')) {
-  db.exec(`ALTER TABLE users ADD COLUMN google_drive_email TEXT;`);
-}
-if (!userCols.includes('google_drive_refresh_token_enc')) {
-  db.exec(`ALTER TABLE users ADD COLUMN google_drive_refresh_token_enc TEXT;`);
-}
 if (!userCols.includes('firebase_uid')) {
   db.exec(`ALTER TABLE users ADD COLUMN firebase_uid TEXT;`);
 }

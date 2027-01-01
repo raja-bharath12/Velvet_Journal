@@ -242,7 +242,7 @@ router.post('/profile/avatar', requireAuth, requireUnlocked, (req, res) => {
     if (getUserStorageBytes(req.user.id) + req.file.size > maxBytes) {
       removeUploadedFile(req.file.filename);
       return res.status(413).json({
-        error: `Storage limit reached (${config.maxUserStorageMb} MB). Use Encrypted Google Drive Sync for more space.`,
+        error: `Storage limit reached (${config.maxUserStorageMb} MB). Delete old voice notes or export a backup to free space.`,
       });
     }
 

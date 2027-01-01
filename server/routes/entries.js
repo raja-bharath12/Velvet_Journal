@@ -492,10 +492,10 @@ router.post('/entries/:id/attachments', (req, res) => {
     if (files.length > 0 && created.length === 0) {
       if (quotaExceeded) {
         return res.status(413).json({
-          error: `Storage limit reached (${config.maxUserStorageMb} MB). Enable Encrypted Google Drive Sync to keep uploading.`,
+          error: `Storage limit reached (${config.maxUserStorageMb} MB). Delete old voice notes or export a backup to free space.`,
         });
       }
-      return res.status(400).json({ error: 'Uploaded file signature did not match its declared image/audio type.' });
+      return res.status(400).json({ error: 'Uploaded file signature did not match a supported audio type.' });
     }
     db.prepare(`UPDATE entries SET updated_at = ? WHERE id = ?`).run(nowIso, entry.id);
     return res.status(201).json({ attachments: created, quotaExceeded });

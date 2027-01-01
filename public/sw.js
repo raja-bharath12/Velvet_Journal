@@ -1,4 +1,4 @@
-const CACHE_NAME = 'velvet-journal-v5';
+const CACHE_NAME = 'velvet-journal-v6';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

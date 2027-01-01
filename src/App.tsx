@@ -134,12 +134,23 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Apply live theme + accent color attributes
+  // Apply live theme + accent color attributes & sync mobile status/navigation bar color
   useEffect(() => {
     const root = document.documentElement;
+    const syncBarColor = (fallback: string) => {
+      const barColor = getComputedStyle(root).getPropertyValue('--bg-shell').trim() || fallback;
+      let meta = document.querySelector('meta[name="theme-color"]');
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'theme-color');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute('content', barColor);
+    };
     if (!settings) {
       root.setAttribute('data-theme', 'dark');
       root.setAttribute('data-accent', 'violet');
+      syncBarColor('#120f1a');
       return;
     }
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -148,6 +159,7 @@ export const App: React.FC = () => {
         settings.themeMode === 'dark' || (settings.themeMode === 'system' && Boolean(mq?.matches));
       root.setAttribute('data-theme', useDark ? settings.darkTheme : settings.lightTheme);
       root.setAttribute('data-accent', settings.themeColor);
+      syncBarColor(useDark ? '#120f1a' : '#efeff2');
     };
     apply();
     mq?.addEventListener?.('change', apply);

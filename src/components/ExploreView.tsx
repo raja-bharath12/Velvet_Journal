@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
 import { MOOD_META, t } from '../constants';
-import type { Settings, StatsResponse } from '../types';
+import type { Entry, Settings, StatsResponse } from '../types';
 import { MoodIcon } from './MoodIcon';
 
 interface ExploreViewProps {
   stats: StatsResponse | null;
+  entries?: Entry[];
   period: 'month' | 'year' | 'all';
   year: number;
   month: number;
@@ -13,6 +14,7 @@ interface ExploreViewProps {
   onChangePeriod: (period: 'month' | 'year' | 'all', year: number, month: number) => void;
   onJumpToDate: (dateKey: string) => void;
   onJumpToTag: (tagId: string) => void;
+  onNotify?: (msg: string, isError?: boolean) => void;
 }
 
 const WEEK_LABELS = ['', '', 'Tue', '', 'Thu', '', 'Sat'];
@@ -20,6 +22,7 @@ const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 
 export const ExploreView: React.FC<ExploreViewProps> = ({
   stats,
+  entries = [],
   period,
   year,
   month,
@@ -27,8 +30,141 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   onChangePeriod,
   onJumpToDate,
   onJumpToTag,
+  onNotify,
 }) => {
   const [showDotsModal, setShowDotsModal] = useState(false);
+
+  const exportYearInReviewCard = () => {
+    if (!stats) return;
+    try {
+      const targetYear = stats.yearInDots?.year || year;
+      const yearEntries = entries.filter((e) => e.entryDate.slice(0, 4) === String(targetYear) && !e.isDayLocked);
+      const totalWords = yearEntries.reduce((sum, e) => {
+        const w = String(e.body || '').trim();
+        return sum + (w ? w.split(/\s+/).length : 0);
+      }, 0);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 1080;
+      canvas.height = 1350;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+
+      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#9e43f0';
+      const grad = ctx.createLinearGradient(0, 0, 1080, 1350);
+      grad.addColorStop(0, '#120f1a');
+      grad.addColorStop(0.55, '#1d1630');
+      grad.addColorStop(1, '#120f1a');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 1080, 1350);
+
+      // Subtle top glow
+      const glow = ctx.createRadialGradient(880, 180, 30, 880, 180, 520);
+      glow.addColorStop(0, `${accent}44`);
+      glow.addColorStop(1, 'transparent');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, 1080, 1350);
+
+      ctx.fillStyle = accent;
+      ctx.font = '700 32px Inter, Segoe UI, sans-serif';
+      ctx.fillText('VELVET JOURNAL', 84, 118);
+
+      ctx.fillStyle = '#f6f3fb';
+      ctx.font = '800 84px Inter, Segoe UI, sans-serif';
+      ctx.fillText(`${targetYear}`, 84, 215);
+      ctx.font = '600 44px Inter, Segoe UI, sans-serif';
+      ctx.fillStyle = '#beb6cf';
+      ctx.fillText('Year in Review', 84, 272);
+
+      // 4 summary cards (zero private diary text!)
+      const cards = [
+        { label: 'Entries written', value: String(yearEntries.length || stats.period.entriesCount || stats.totalEntriesAllTime) },
+        { label: 'Words captured', value: totalWords.toLocaleString() },
+        { label: 'Current streak', value: `${stats.streaks.current}d` },
+        { label: 'Best streak', value: `${stats.streaks.longest}d` },
+      ];
+      cards.forEach((c, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const x = 84 + col * 476;
+        const y = 340 + row * 190;
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
+        ctx.beginPath();
+        ctx.roundRect(x, y, 436, 156, 24);
+        ctx.fill();
+        ctx.fillStyle = '#f6f3fb';
+        ctx.font = '800 58px Inter, Segoe UI, sans-serif';
+        ctx.fillText(c.value, x + 36, y + 84);
+        ctx.fillStyle = '#beb6cf';
+        ctx.font = '500 26px Inter, Segoe UI, sans-serif';
+        ctx.fillText(c.label, x + 36, y + 124);
+      });
+
+      // Mood breakdown
+      ctx.fillStyle = '#f6f3fb';
+      ctx.font = '700 34px Inter, Segoe UI, sans-serif';
+      ctx.fillText(`Mood summary (${stats.averageMoodLabel || 'Balanced'})`, 84, 790);
+      const dist = stats.moodDistribution || [];
+      dist.forEach((d, idx) => {
+        const y = 842 + idx * 54;
+        ctx.fillStyle = '#beb6cf';
+        ctx.font = '500 25px Inter, Segoe UI, sans-serif';
+        ctx.fillText(d.label, 84, y + 24);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.beginPath();
+        ctx.roundRect(260, y + 4, 620, 24, 12);
+        ctx.fill();
+        const barW = Math.max(0, Math.round((d.percent / 100) * 620));
+        if (barW > 0) {
+          ctx.fillStyle = MOOD_META[d.mood]?.color || accent;
+          ctx.beginPath();
+          ctx.roundRect(260, y + 4, barW, 24, 12);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#f6f3fb';
+        ctx.font = '600 24px Inter, Segoe UI, sans-serif';
+        ctx.fillText(`${d.percent}%`, 906, y + 24);
+      });
+
+      // Top tags
+      const topTags = (stats.tagBreakdown || []).slice(0, 5);
+      if (topTags.length > 0) {
+        ctx.fillStyle = '#f6f3fb';
+        ctx.font = '700 34px Inter, Segoe UI, sans-serif';
+        ctx.fillText('Top tags', 84, 1175);
+        let tx = 84;
+        topTags.forEach((tg) => {
+          const text = `#${tg.name} (${tg.count})`;
+          ctx.font = '600 25px Inter, Segoe UI, sans-serif';
+          const tw = ctx.measureText(text).width + 44;
+          if (tx + tw > 996) return;
+          ctx.fillStyle = `${tg.color}33`;
+          ctx.strokeStyle = tg.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(tx, 1200, tw, 50, 25);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#f6f3fb';
+          ctx.fillText(text, tx + 22, 1234);
+          tx += tw + 16;
+        });
+      }
+
+      ctx.fillStyle = '#8a80a0';
+      ctx.font = '500 22px Inter, Segoe UI, sans-serif';
+      ctx.fillText('Private summary card — no diary text included', 84, 1304);
+
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `velvet-journal-year-in-review-${targetYear}.png`;
+      a.click();
+      onNotify?.(`Saved Year in Review ${targetYear} card!`);
+    } catch {
+      onNotify?.('Could not generate Year in Review card', true);
+    }
+  };
   const [hoverPoint, setHoverPoint] = useState<{ label: string; mood: number; date: string } | null>(null);
   const nowLocal = new Date();
   const todayKey = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
@@ -336,9 +472,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             </div>
           )}
 
-          <div className="year-dots-btn-wrap">
+          <div className="year-dots-btn-wrap" style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
             <button type="button" className="btn" onClick={() => setShowDotsModal(true)}>
               Year in dots
+            </button>
+            <button type="button" className="btn btn-primary" disabled={!stats} onClick={exportYearInReviewCard}>
+              <Download size={15} /> Share Year in Review card
             </button>
           </div>
         </div>

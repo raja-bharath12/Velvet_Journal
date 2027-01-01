@@ -16,13 +16,13 @@ ENV PORT=3456
 ENV DIARY_DATA_DIR=/var/lib/velvet-journal/data
 ENV DIARY_UPLOADS_DIR=/var/lib/velvet-journal/uploads
 
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
-COPY --from=builder /app/dist ./dist
-COPY server ./server
+COPY --chown=node:node package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force && chown -R node:node /app/node_modules
+COPY --chown=node:node --from=builder /app/dist ./dist
+COPY --chown=node:node server ./server
 
 RUN mkdir -p /var/lib/velvet-journal/data /var/lib/velvet-journal/uploads \
-  && chown -R node:node /var/lib/velvet-journal /app
+  && chown -R node:node /var/lib/velvet-journal
 
 USER node
 EXPOSE 3456

@@ -289,7 +289,9 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
           setSessions(res.sessions);
           onSessionsCountChange(res.sessions.length);
         })
-        .catch(() => {});
+        .catch((err) => {
+          onNotify(err instanceof Error ? err.message : 'Could not load active sessions', true);
+        });
     }
     if (open && section === 'security' && auditOpen) {
       api
@@ -943,7 +945,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 </div>
               )}
 
-              {!user.isGuest && user.email && (
+              {!user.isGuest && user.email && user.hasPassword !== false && (
                 <>
                   <div className="settings-divider" />
                   <h3>Change password</h3>
@@ -1073,7 +1075,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 Want to help improve translations for this free diary app? Share translation notes anytime.
               </p>
               <div>
-                <button type="button" className="btn btn-sm" onClick={() => setSection('contact')}>
+                <button type="button" className="btn btn-sm" onClick={() => selectSection('contact', null)}>
                   Write
                 </button>
               </div>
@@ -1877,8 +1879,13 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                       type="button"
                       className="btn btn-sm"
                       onClick={async () => {
-                        const res = await api.removeAvatar();
-                        onUserUpdated(res.user);
+                        try {
+                          const res = await api.removeAvatar();
+                          onUserUpdated(res.user);
+                          onNotify('Avatar removed');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Could not remove avatar', true);
+                        }
                       }}
                     >
                       Remove
@@ -1914,8 +1921,12 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                       className={`accent-swatch ${user.avatarColor === hex ? 'active' : ''}`}
                       style={{ background: hex, borderRadius: '50%' }}
                       onClick={async () => {
-                        const res = await api.updateProfile({ avatarColor: hex });
-                        onUserUpdated(res.user);
+                        try {
+                          const res = await api.updateProfile({ avatarColor: hex });
+                          onUserUpdated(res.user);
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Could not update color', true);
+                        }
                       }}
                     >
                       {user.avatarColor === hex && <Check size={14} />}
@@ -1966,8 +1977,12 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     className="pd-select"
                     value={user.gender}
                     onChange={async (e) => {
-                      const res = await api.updateProfile({ gender: e.target.value });
-                      onUserUpdated(res.user);
+                      try {
+                        const res = await api.updateProfile({ gender: e.target.value });
+                        onUserUpdated(res.user);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Could not save gender', true);
+                      }
                     }}
                   >
                     <option value="">Select</option>
@@ -1983,8 +1998,12 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     className="pd-select"
                     value={user.age}
                     onChange={async (e) => {
-                      const res = await api.updateProfile({ age: e.target.value });
-                      onUserUpdated(res.user);
+                      try {
+                        const res = await api.updateProfile({ age: e.target.value });
+                        onUserUpdated(res.user);
+                      } catch (err) {
+                        onNotify(err instanceof Error ? err.message : 'Could not save age', true);
+                      }
                     }}
                   >
                     <option value="">Select</option>

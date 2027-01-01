@@ -2,7 +2,7 @@
   "name": "velvet-journal-free",
   "version": "2.2.0",
   "private": true,
-  "description": "Free, private cross-platform personal diary for Android, Windows PC, and Microsoft Store — rich-text editor, voice notes, mood analytics, calendar, gallery, tags, backup, and PIN lock.",
+  "description": "Free, private cross-platform personal diary for Android, Windows PC, and Microsoft Store — rich-text editor, voice notes, mood analytics, calendar, tags, backup, and PIN/biometric lock.",
   "main": "electron/main.js",
   "scripts": {
     "dev": "node server/index.js",

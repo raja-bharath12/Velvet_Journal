@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, FileText, Globe, History, Lock, Mic, Pin, Plus, Star, Trash2, Unlock, X } from 'lucide-react';
+import { ExternalLink, FileText, Flame, Globe, History, Lock, Mic, Pin, Plus, Star, Trash2, Unlock, X } from 'lucide-react';
 import { api } from '../api';
 import { t } from '../constants';
 import type { Entry, HistoricalEvent, Settings, Tag } from '../types';
@@ -17,8 +17,9 @@ interface EntriesViewProps {
   pastEditUnlocked?: boolean;
   onUnlockPastEdit?: () => void;
   selectedEntryId: string | null;
+  currentStreak?: number;
   onSelectEntry: (id: string | null) => void;
-  onCreateEntry: (opts?: { initialDate?: string; title?: string; body?: string }) => Promise<void>;
+  onCreateEntry: (opts?: { initialDate?: string; title?: string; body?: string; bodyHtml?: string }) => Promise<void>;
   onEntryUpdated: (entry: Entry) => void;
   onEntryDuplicated: (entry: Entry) => void;
   onEntryRemoved: (id: string) => void;
@@ -42,6 +43,30 @@ function formatCardDate(iso: string, settings: Settings): string {
   return datePart;
 }
 
+const ENTRY_TEMPLATES: Array<{ id: string; label: string; title: string; bodyHtml: string }> = [
+  {
+    id: 'morning',
+    label: 'Morning check-in',
+    title: 'Morning check-in',
+    bodyHtml:
+      '<div><b>How I feel waking up:</b> </div><div><br></div><div><b>Top 3 priorities today:</b></div><div class="vj-check-line"><input type="checkbox"> <span>Priority 1</span></div><div class="vj-check-line"><input type="checkbox"> <span>Priority 2</span></div><div class="vj-check-line"><input type="checkbox"> <span>Priority 3</span></div><div><br></div><div><b>One thing I am looking forward to:</b> </div>',
+  },
+  {
+    id: 'gratitude',
+    label: '3 Gratitudes',
+    title: '3 Things I Am Grateful For',
+    bodyHtml:
+      '<ol><li></li><li></li><li></li></ol><div><br></div><div><b>Why today matters:</b> </div>',
+  },
+  {
+    id: 'evening',
+    label: 'Evening reflection',
+    title: 'End-of-day reflection',
+    bodyHtml:
+      '<div><b>Best moment today:</b> </div><div><br></div><div><b>One lesson learned:</b> </div><div><br></div><div><b>Tomorrow I will focus on:</b> </div>',
+  },
+];
+
 export const EntriesView: React.FC<EntriesViewProps> = ({
   mode,
   headerTitle,
@@ -53,6 +78,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   pastEditUnlocked = false,
   onUnlockPastEdit,
   selectedEntryId,
+  currentStreak = 0,
   onSelectEntry,
   onCreateEntry,
   onEntryUpdated,
@@ -101,6 +127,14 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
       <div className="main-header">
         <div className="main-header-left">
           <h1>{headerTitle}</h1>
+          {mode === 'feed' && currentStreak > 0 && (
+            <span
+              className="streak-pill"
+              title={`${currentStreak}-day writing streak`}
+            >
+              <Flame size={13} /> {currentStreak}d streak
+            </span>
+          )}
           {filterDateLabel && (
             <button type="button" className="btn btn-sm" onClick={onClearFilterDate}>
               {filterDateLabel} <X size={13} />
@@ -136,6 +170,22 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
           </div>
 
           <div className="entries-list-scroll">
+            {/* Quick-start one-tap entry templates */}
+            {mode === 'feed' && (
+              <div className="template-chips-row" role="group" aria-label="Entry templates">
+                {ENTRY_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="btn btn-sm template-chip"
+                    onClick={() => void onCreateEntry({ title: tpl.title, bodyHtml: tpl.bodyHtml })}
+                  >
+                    + {tpl.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Live Real-World Data: Wikipedia "Today in History" */}
             {mode === 'feed' && !hideHistory && historyEvents.length > 0 && (
               <div className="prompt-card">

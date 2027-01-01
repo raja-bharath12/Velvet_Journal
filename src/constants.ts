@@ -133,6 +133,19 @@ export function getFontStack(fontName: string): string {
 
 export const WHATS_NEW = [
   {
+    version: '2.2.0 — Biometric Lock, Year in Review & Hardened Security',
+    date: '2027',
+    items: [
+      'Fast device-bound WebAuthn Fingerprint / Face / Windows Hello unlock with optional auto-prompt and native offline Android BiometricPrompt plugin.',
+      'One-tap entry templates (Morning check-in, 3 Gratitudes, Evening reflection) and writing streak pill on the Entries header.',
+      'Exportable Year in Review PNG card inside Explore (no private diary text included).',
+      'Live Saved / Saving / Offline status indicator with automatic local draft recovery.',
+      'Left/right swipe navigation inside Settings and between Entries, Calendar, and Explore on mobile.',
+      'Dynamic mobile status & bottom bar theme colors, real PWA daily reminder notifications, and desktop shortcuts (Ctrl+K, Ctrl+N / Alt+N, Ctrl+L).',
+      'Full security audit fixes: strict allowlist HTML sanitizer, CSRF/header hardening, code-split bundle, and password-confirmed account deletion.',
+    ],
+  },
+  {
     version: '2.1.0 — Velvet Journal Cross-Platform Edition',
     date: '2027',
     items: [

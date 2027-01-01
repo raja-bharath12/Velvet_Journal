@@ -1538,6 +1538,34 @@ button:disabled {
   background: #ef4444;
 }
 
+.streak-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.template-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+  margin-bottom: 6px;
+}
+
+.template-chip {
+  white-space: nowrap;
+  font-size: 11.5px;
+  padding: 5px 10px;
+}
+
 @keyframes save-pulse {
   0%, 100% { opacity: 0.45; transform: scale(0.9); }
   50% { opacity: 1; transform: scale(1.15); }

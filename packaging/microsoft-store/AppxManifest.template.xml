@@ -7,13 +7,13 @@
   <Identity
     Name="VelvetJournal.FreeDiary"
     Publisher="CN=YOUR-MICROSOFT-PARTNER-CENTER-ID"
-    Version="2.1.0.0"
+    Version="2.2.0.0"
     ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Velvet Journal</DisplayName>
     <PublisherDisplayName>Velvet Journal</PublisherDisplayName>
     <Logo>assets\StoreLogo.png</Logo>
-    <Description>Free, private personal diary with rich-text editing, voice notes, mood analytics, calendar, gallery, tags, backup, and PIN lock.</Description>
+    <Description>Free, private personal diary with rich-text editing, voice notes, mood analytics, calendar, tags, backup, and PIN/biometric lock.</Description>
   </Properties>
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />

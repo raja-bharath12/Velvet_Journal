@@ -2,7 +2,7 @@
   "id": "velvet-journal-free",
   "name": "Velvet Journal — Free Diary & Mood Tracker",
   "short_name": "Velvet Journal",
-  "description": "Free, private personal diary for Android & Windows PC with rich-text editing, voice notes, mood analytics, calendar, gallery, tags, backup, and PIN lock.",
+  "description": "Free, private personal diary for Android & Windows PC with rich-text editing, voice notes, mood analytics, calendar, tags, backup, and PIN/biometric lock.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

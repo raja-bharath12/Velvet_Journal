@@ -443,7 +443,7 @@ export const App: React.FC = () => {
   }, [user, autoLockMin, handleLockNow]);
 
   const handleCreateEntry = useCallback(
-    async (opts?: { initialDate?: string; title?: string; body?: string }): Promise<Entry | null> => {
+    async (opts?: { initialDate?: string; title?: string; body?: string; bodyHtml?: string }): Promise<Entry | null> => {
       try {
         const nowLocal = localIsoNow();
         const entryDate = opts?.initialDate
@@ -454,6 +454,7 @@ export const App: React.FC = () => {
         const res = await api.createEntry({
           title: opts?.title || '',
           body: opts?.body || '',
+          bodyHtml: opts?.bodyHtml,
           entryDate,
           tagIds: activeView === 'tag' && selectedTagId ? [selectedTagId] : [],
         });
@@ -490,7 +491,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!user || user.isLocked) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+      if (((e.ctrlKey || e.metaKey) || e.altKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         void handleCreateEntry().then((created) => {
           if (created) {
@@ -501,8 +502,12 @@ export const App: React.FC = () => {
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        const searchEl = document.querySelector<HTMLInputElement>('.sidebar-search input');
-        searchEl?.focus();
+        if (window.innerWidth <= 720) setMobileMenuOpen(true);
+        else setSidebarCollapsed(false);
+        window.setTimeout(() => {
+          const searchEl = document.querySelector<HTMLInputElement>('.sidebar-search input');
+          searchEl?.focus();
+        }, 40);
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' && user.pinEnabled) {
         e.preventDefault();
@@ -827,6 +832,7 @@ export const App: React.FC = () => {
             pastEditUnlocked={Boolean(user.pastEditUnlocked)}
             onUnlockPastEdit={() => setDayLockModal({ scope: 'past_edit', mode: 'unlock' })}
             selectedEntryId={selectedEntryId}
+            currentStreak={stats?.streaks.current ?? 0}
             onSelectEntry={setSelectedEntryId}
             onCreateEntry={async (opts) => {
               const created = await handleCreateEntry(opts);
@@ -923,6 +929,7 @@ export const App: React.FC = () => {
           <Suspense fallback={<div className="main-surface" style={{ alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>Loading analytics…</div>}>
           <ExploreView
             stats={stats}
+            entries={allEntriesForCal}
             period={statsPeriod}
             year={statsYear}
             month={statsMonth}
@@ -944,6 +951,7 @@ export const App: React.FC = () => {
               setFilterDate(null);
               setSelectedEntryId(null);
             }}
+            onNotify={notify}
           />
           </Suspense>
         )}

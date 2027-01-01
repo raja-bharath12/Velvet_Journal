@@ -1137,7 +1137,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
               <div className="setting-row-text">
                 <span className="setting-row-title">Full backup</span>
                 <span className="setting-row-desc">
-                  Export all diary data including entries, tags, settings, and attached images/voice notes.
+                  Export all diary data including entries, tags, settings, and voice notes.
                 </span>
                 <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                   {!isOfflineMode() && (

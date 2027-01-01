@@ -139,7 +139,7 @@ export const WHATS_NEW = [
       'New original brand, Velvet Journal, with custom gradient aura themes and Plus Jakarta Sans / Newsreader typography.',
       'Full Rich Text Editor toolbar: Bold, Italic, Underline, Strikethrough, Headings, Lists, Checklists, Alignment, Text Colors, Links, Dividers, Undo/Redo, Duplicate, Export, and live Speech-to-Text.',
       'Voice Notes recording & inline audio playback stored right inside your diary entries.',
-      'Calendar Split-View with circular mood rings and quick action buttons (New entry, Add mood, Voice note, Add images).',
+      'Calendar Split-View with circular mood rings and quick action buttons (New entry, Add mood, Voice note).',
       'Explore 7-day circular Activity strip, Total entries / Current streak / Best streak row, and Month-labeled heatmap.',
       'Android APK (standalone offline-capable via Capacitor), Windows PC Desktop (Electron), and Microsoft Store MSIX packaging ready.',
     ],

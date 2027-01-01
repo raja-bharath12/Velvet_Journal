@@ -143,12 +143,12 @@ export const api = {
 
   unlinkGoogle: () => (useOffline ? offlineApi.unlinkGoogle() : request<{ user: User }>('/api/profile/unlink-google', { method: 'POST' })),
 
-  deleteAccount: (pin?: string) =>
+  deleteAccount: (pin?: string, currentPassword?: string) =>
     useOffline
       ? offlineApi.deleteAccount()
       : request<{ ok: boolean }>('/api/profile', {
           method: 'DELETE',
-          body: JSON.stringify({ pin: pin || '' }),
+          body: JSON.stringify({ pin: pin || '', currentPassword: currentPassword || '' }),
         }),
 
   getSessions: () => (useOffline ? offlineApi.getSessions() : request<{ sessions: SessionInfo[] }>('/api/sessions')),
@@ -216,6 +216,7 @@ export const api = {
             pubKeyCredParams: Array<{ alg: number; type: 'public-key' }>;
             timeout: number;
             attestation: string;
+            hints?: string[];
             excludeCredentials: Array<{ id: string; type: 'public-key'; transports?: string[] }>;
             authenticatorSelection: {
               authenticatorAttachment: string;
@@ -240,6 +241,7 @@ export const api = {
             rpId: string;
             timeout: number;
             userVerification: string;
+            hints?: string[];
             allowCredentials: Array<{ id: string; type: 'public-key'; transports?: string[] }>;
           };
         }>('/api/security/webauthn/unlock/options', { method: 'POST' }),

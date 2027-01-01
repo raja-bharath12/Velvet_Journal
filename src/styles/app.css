@@ -1510,6 +1510,39 @@ button:disabled {
   animation: settings-slide-prev 180ms ease-out;
 }
 
+.save-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+}
+
+.save-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+}
+
+.save-status-pill.save-saving .save-status-dot {
+  background: var(--accent);
+  animation: save-pulse 900ms ease-in-out infinite;
+}
+
+.save-status-pill.save-offline .save-status-dot {
+  background: #f59e0b;
+}
+
+.save-status-pill.save-error .save-status-dot {
+  background: #ef4444;
+}
+
+@keyframes save-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
 .settings-panel-close {
   position: sticky;
   top: 0;

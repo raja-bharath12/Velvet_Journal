@@ -659,6 +659,7 @@ function safeUser(user, session = null) {
     unlockedDates,
     webauthnEnabled: Boolean(user.webauthn_enabled && webauthnCredentialCount > 0),
     webauthnCredentialCount,
+    hasPassword: Boolean(user.password_hash),
     isGuest: Boolean(user.is_guest),
     isLocked: session ? Boolean(session.is_locked) : false,
     createdAt: user.created_at,

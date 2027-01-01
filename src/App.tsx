@@ -1,18 +1,31 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Calendar, Globe, Lock, Menu, Plus, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react';
 import { api, isOfflineMode, setOnLockedHandler } from './api';
 import { signOutFirebase } from './firebase';
-import { unlockWithBiometrics } from './webauthn';
+import { getLastReminderDate, sendDiaryNotification, setLastReminderDate } from './notifications';
+import {
+  getAutoBiometricEnabled,
+  getNativeBiometricEnabled,
+  isCapacitorAndroidApp,
+  unlockWithBiometrics,
+} from './webauthn';
 import { AuthScreen } from './components/AuthScreen';
-import { CalendarView } from './components/CalendarView';
 import { DayLockModal, type DayLockModalMode } from './components/DayLockModal';
 import { EntriesView } from './components/EntriesView';
-import { ExploreView } from './components/ExploreView';
 import { IdeaModal } from './components/IdeaModal';
 import { PinLockOverlay } from './components/PinLockOverlay';
-import { SettingsOverlay } from './components/SettingsOverlay';
 import { Sidebar } from './components/Sidebar';
 import { TagModal } from './components/TagModal';
+
+const CalendarView = React.lazy(() =>
+  import('./components/CalendarView').then((m) => ({ default: m.CalendarView }))
+);
+const ExploreView = React.lazy(() =>
+  import('./components/ExploreView').then((m) => ({ default: m.ExploreView }))
+);
+const SettingsOverlay = React.lazy(() =>
+  import('./components/SettingsOverlay').then((m) => ({ default: m.SettingsOverlay }))
+);
 import { APP_NAME, t } from './constants';
 import type {
   ActiveView,
@@ -87,6 +100,74 @@ export const App: React.FC = () => {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const lastReminderDayRef = useRef<string>('');
+  const topSwipeRef = useRef<{ x: number; y: number; time: number; blocked: boolean } | null>(null);
+  const TOP_VIEW_ORDER: Array<'entries' | 'calendar' | 'explore'> = ['entries', 'calendar', 'explore'];
+
+  const handleBodyTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (
+      window.innerWidth > 720 ||
+      settingsOpen ||
+      tagModalOpen ||
+      ideaModalOpen ||
+      dayLockModal ||
+      pinMode ||
+      e.touches.length !== 1 ||
+      (activeView !== 'entries' && activeView !== 'calendar' && activeView !== 'explore')
+    ) {
+      topSwipeRef.current = null;
+      return;
+    }
+    let el = e.target instanceof HTMLElement ? e.target : null;
+    let blocked = false;
+    while (el && el !== e.currentTarget) {
+      const tag = el.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        el.isContentEditable ||
+        el.classList.contains('editor-pane') ||
+        el.classList.contains('sidebar')
+      ) {
+        blocked = true;
+        break;
+      }
+      if (el.scrollWidth > el.clientWidth + 4) {
+        const ov = getComputedStyle(el).overflowX;
+        if (ov === 'auto' || ov === 'scroll') {
+          blocked = true;
+          break;
+        }
+      }
+      el = el.parentElement;
+    }
+    const t = e.touches[0];
+    topSwipeRef.current = { x: t.clientX, y: t.clientY, time: Date.now(), blocked };
+  };
+
+  const handleBodyTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = topSwipeRef.current;
+    topSwipeRef.current = null;
+    if (!start || start.blocked || e.changedTouches.length !== 1) return;
+    if (Date.now() - start.time > 700) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) < 65 || Math.abs(dx) <= Math.abs(dy) * 1.5) return;
+    const idx = TOP_VIEW_ORDER.indexOf(activeView as 'entries' | 'calendar' | 'explore');
+    if (idx === -1) return;
+    if (dx < 0 && idx < TOP_VIEW_ORDER.length - 1) {
+      const next = TOP_VIEW_ORDER[idx + 1];
+      setActiveView(next);
+      setSelectedEntryId(null);
+      if (next !== 'entries') setFilterDate(null);
+    } else if (dx > 0 && idx > 0) {
+      const prev = TOP_VIEW_ORDER[idx - 1];
+      setActiveView(prev);
+      setSelectedEntryId(null);
+      if (prev === 'entries') setSelectedTagId(null);
+    }
+  };
 
   const notify = useCallback((msg: string, isError = false) => {
     const id = Date.now() + Math.random();
@@ -172,24 +253,27 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  // Daily reminder check
+  // Daily reminder check (PWA ServiceWorker notification + localStorage dedupe + skips if already written today)
   useEffect(() => {
-    if (!settings?.dailyReminder) return;
-    const interval = window.setInterval(() => {
+    if (!user || !settings?.dailyReminder || !settings.reminderTime) return;
+    const check = () => {
       const d = new Date();
       const pad = (n: number) => String(n).padStart(2, '0');
       const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
       const dayKey = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-      if (hhmm === settings.reminderTime && lastReminderDayRef.current !== dayKey) {
-        lastReminderDayRef.current = dayKey;
-        notify('Time for your daily reflection!');
-        if ('Notification' in window && Notification.permission === 'granted') {
-          new Notification(APP_NAME, { body: 'Time to write your daily entry.' });
-        }
-      }
-    }, 30000);
+      if (hhmm !== settings.reminderTime) return;
+      if (lastReminderDayRef.current === dayKey || getLastReminderDate() === dayKey) return;
+      lastReminderDayRef.current = dayKey;
+      setLastReminderDate(dayKey);
+      const wroteToday = allEntriesForCal.some((en) => en.entryDate.slice(0, 10) === dayKey);
+      if (wroteToday) return;
+      notify('Time for your daily reflection!');
+      void sendDiaryNotification(APP_NAME, 'Take a quiet minute to capture today in your diary.');
+    };
+    check();
+    const interval = window.setInterval(check, 30000);
     return () => window.clearInterval(interval);
-  }, [settings?.dailyReminder, settings?.reminderTime, notify]);
+  }, [user?.id, settings?.dailyReminder, settings?.reminderTime, allEntriesForCal, notify]);
 
   const loadTags = useCallback(async () => {
     const res = await api.getTags();
@@ -601,7 +685,12 @@ export const App: React.FC = () => {
         <div className="ambient-aura" aria-hidden="true" />
         <PinLockOverlay
           mode="unlock"
-          webauthnEnabled={user.webauthnEnabled}
+          webauthnEnabled={
+            isOfflineMode() && isCapacitorAndroidApp()
+              ? getNativeBiometricEnabled()
+              : user.webauthnEnabled
+          }
+          autoPromptBiometric={getAutoBiometricEnabled()}
           onWebAuthn={async () => {
             const res = await unlockWithBiometrics();
             if (res.settings) setSettings(res.settings);
@@ -688,7 +777,11 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <div className="app-body">
+      <div
+        className="app-body"
+        onTouchStart={handleBodyTouchStart}
+        onTouchEnd={handleBodyTouchEnd}
+      >
         <Sidebar
           activeView={activeView}
           selectedTagId={selectedTagId}
@@ -759,6 +852,7 @@ export const App: React.FC = () => {
         )}
 
         {activeView === 'calendar' && (
+          <Suspense fallback={<div className="main-surface" style={{ alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>Loading calendar…</div>}>
           <CalendarView
             entries={allEntriesForCal}
             tags={tags}
@@ -822,9 +916,11 @@ export const App: React.FC = () => {
             }}
             onNotify={notify}
           />
+          </Suspense>
         )}
 
         {activeView === 'explore' && (
+          <Suspense fallback={<div className="main-surface" style={{ alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>Loading analytics…</div>}>
           <ExploreView
             stats={stats}
             period={statsPeriod}
@@ -849,6 +945,7 @@ export const App: React.FC = () => {
               setSelectedEntryId(null);
             }}
           />
+          </Suspense>
         )}
 
       </div>
@@ -908,7 +1005,9 @@ export const App: React.FC = () => {
         </button>
       </nav>
 
-      {/* Settings Overlay */}
+      {/* Settings Overlay (lazy-loaded) */}
+      {settingsOpen && (
+      <Suspense fallback={null}>
       <SettingsOverlay
         open={settingsOpen}
         initialSection={settingsSection}
@@ -982,6 +1081,8 @@ export const App: React.FC = () => {
         onRefreshData={refreshAll}
         onNotify={notify}
       />
+      </Suspense>
+      )}
 
       <TagModal
         open={tagModalOpen}

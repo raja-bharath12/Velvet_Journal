@@ -364,19 +364,22 @@ router.post('/security/webauthn/register/options', requireAuth, requireUnlocked,
         { alg: -7, type: 'public-key' },
         { alg: -257, type: 'public-key' },
       ],
-      timeout: 60000,
+      timeout: 45000,
       attestation: 'none',
+      hints: ['client-device'],
       excludeCredentials: existing.map((r) => {
         let transports = [];
         try {
           const parsed = JSON.parse(r.transports || '[]');
           if (Array.isArray(parsed)) transports = parsed.filter((t) => typeof t === 'string');
         } catch {}
-        return { id: r.credential_id, type: 'public-key', transports };
+        return { id: r.credential_id, type: 'public-key', transports: transports.length ? transports : ['internal'] };
       }),
+      // Device-bound platform biometric (skips cloud Google Password Manager passkey picker)
       authenticatorSelection: {
         authenticatorAttachment: 'platform',
-        residentKey: 'preferred',
+        residentKey: 'discouraged',
+        requireResidentKey: false,
         userVerification: 'required',
       },
     },
@@ -424,6 +427,7 @@ router.post('/security/webauthn/register/verify', requireAuth, requireUnlocked, 
     const rawTransports = Array.isArray(cred.response.transports)
       ? cred.response.transports.filter((t) => typeof t === 'string' && t.length <= 24).slice(0, 8)
       : [];
+    const safeTransports = rawTransports.includes('internal') ? ['internal'] : rawTransports.length ? rawTransports : ['internal'];
     const customLabel = typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 60) : '';
     const deviceLabel = customLabel || defaultDeviceLabel(req);
     const nowIso = new Date().toISOString();
@@ -440,7 +444,7 @@ router.post('/security/webauthn/register/verify', requireAuth, requireUnlocked, 
       alg,
       signCount,
       ch.rp_id,
-      JSON.stringify(rawTransports),
+      JSON.stringify(safeTransports),
       deviceLabel,
       nowIso
     );
@@ -502,15 +506,17 @@ router.post('/security/webauthn/unlock/options', requireAuth, webauthnLimiter, (
     options: {
       challenge,
       rpId,
-      timeout: 60000,
+      timeout: 45000,
       userVerification: 'required',
+      hints: ['client-device'],
       allowCredentials: creds.map((r) => {
         let transports = [];
         try {
           const parsed = JSON.parse(r.transports || '[]');
           if (Array.isArray(parsed)) transports = parsed.filter((t) => typeof t === 'string');
         } catch {}
-        return { id: r.credential_id, type: 'public-key', transports };
+        const fastTransports = transports.includes('internal') ? ['internal'] : transports.length ? transports : ['internal'];
+        return { id: r.credential_id, type: 'public-key', transports: fastTransports };
       }),
     },
   });

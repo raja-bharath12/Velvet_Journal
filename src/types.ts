@@ -18,6 +18,7 @@ export interface User {
   unlockedDates?: string[];
   webauthnEnabled: boolean;
   webauthnCredentialCount?: number;
+  hasPassword?: boolean;
   isGuest: boolean;
   isLocked: boolean;
   createdAt: string;

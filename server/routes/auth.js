@@ -292,6 +292,16 @@ router.delete('/profile', requireAuth, requireUnlocked, async (req, res) => {
   if (req.user.pin_enabled && req.user.pin_hash) {
     const check = await verifyPinWithLockout(req.user, String(req.body?.pin || '').trim(), req);
     if (!check.ok) return res.status(check.status).json({ error: check.error });
+  } else if (req.user.password_hash) {
+    const currentPassword = String(req.body?.currentPassword || '');
+    if (!currentPassword) {
+      return res.status(400).json({ error: 'Enter your account password to confirm deletion.' });
+    }
+    const valid = await verifySecretAsync(currentPassword, req.user.password_hash);
+    if (!valid) {
+      logAudit(req.user.id, 'DELETE_ACCOUNT_FAIL', 'Invalid password confirmation', req);
+      return res.status(401).json({ error: 'Incorrect password.' });
+    }
   }
   const attachments = db.prepare(`SELECT filename FROM attachments WHERE user_id = ?`).all(req.user.id);
   for (const a of attachments) removeUploadedFile(a.filename);

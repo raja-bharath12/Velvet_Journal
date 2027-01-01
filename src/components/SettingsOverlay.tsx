@@ -25,7 +25,21 @@ import {
 } from 'lucide-react';
 import { api, isOfflineMode } from '../api';
 import { signInWithGoogle } from '../firebase';
-import { isPlatformBiometricAvailable, registerBiometricDevice } from '../webauthn';
+import {
+  getNotificationPermission,
+  requestNotificationPermission,
+  sendDiaryNotification,
+} from '../notifications';
+import {
+  authenticateNativeBiometric,
+  getAutoBiometricEnabled,
+  getNativeBiometricEnabled,
+  isCapacitorAndroidApp,
+  isPlatformBiometricAvailable,
+  registerBiometricDevice,
+  setAutoBiometricEnabled,
+  setNativeBiometricEnabled,
+} from '../webauthn';
 import {
   AVATAR_COLORS,
   DARK_THEMES,
@@ -182,6 +196,13 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   const [biometricCreds, setBiometricCreds] = useState<WebAuthnCredentialInfo[]>([]);
   const [biometricBusy, setBiometricBusy] = useState(false);
   const [biometricAvailable, setBiometricAvailable] = useState<boolean | null>(null);
+  const [autoBiometric, setAutoBiometric] = useState<boolean>(() => getAutoBiometricEnabled());
+  const [nativeBioEnabled, setNativeBioEnabled] = useState<boolean>(() => getNativeBiometricEnabled());
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() => getNotificationPermission());
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletePw, setDeletePw] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const isNativeAndroid = isCapacitorAndroidApp();
   const [autoLockMin, setAutoLockMin] = useState<number>(() => {
     const raw = Number(localStorage.getItem('vj_autolock_min') ?? '2');
     return Number.isFinite(raw) && [0, 1, 2, 5, 15].includes(raw) ? raw : 2;
@@ -276,12 +297,17 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         .then((res) => setAuditLogs(res.logs))
         .catch(() => setAuditLogs([]));
     }
+    if (open && section === 'notifications') {
+      setNotifPerm(getNotificationPermission());
+    }
     if (open && section === 'security') {
       api
         .getMailStatus()
         .then(setMailStatus)
         .catch(() => setMailStatus(null));
       void isPlatformBiometricAvailable().then(setBiometricAvailable);
+      setAutoBiometric(getAutoBiometricEnabled());
+      setNativeBioEnabled(getNativeBiometricEnabled());
       if (!isOfflineMode()) {
         api
           .getWebAuthnCredentials()
@@ -339,12 +365,40 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
   const handleToggleDailyReminder = async (next: boolean) => {
     await onUpdateSettings({ dailyReminder: next });
-    if (next && 'Notification' in window && Notification.permission === 'default') {
-      try {
-        await Notification.requestPermission();
-      } catch {
-        // ignore denied
+    if (next) {
+      const perm = await requestNotificationPermission();
+      setNotifPerm(perm);
+      if (perm === 'granted') {
+        onNotify(`Daily reminder active for ${settings.reminderTime}`);
+      } else if (perm === 'denied') {
+        onNotify('Notifications are blocked in your browser settings.', true);
       }
+    }
+  };
+
+  const handleToggleNativeBiometric = async (next: boolean) => {
+    if (next) {
+      if (!user.pinEnabled) {
+        onNotify('Enable a 4-digit PIN first as a backup unlock method.', true);
+        return;
+      }
+      setBiometricBusy(true);
+      try {
+        const ok = await authenticateNativeBiometric('Verify to enable instant Fingerprint / Face Unlock');
+        if (ok) {
+          setNativeBiometricEnabled(true);
+          setNativeBioEnabled(true);
+          onNotify('Instant native Fingerprint / Face Unlock enabled');
+        }
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Could not enable biometric lock', true);
+      } finally {
+        setBiometricBusy(false);
+      }
+    } else {
+      setNativeBiometricEnabled(false);
+      setNativeBioEnabled(false);
+      onNotify('Native Fingerprint / Face Unlock disabled');
     }
   };
 
@@ -540,8 +594,50 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                   onChange={(e) => void onUpdateSettings({ reminderTime: e.target.value })}
                 />
               </div>
+              <div className="setting-row">
+                <div className="setting-row-text">
+                  <span className="setting-row-title">Browser / PWA permission</span>
+                  <span className="setting-row-desc">
+                    {notifPerm === 'granted'
+                      ? 'Notifications allowed — reminders will fire once a day if you have not written yet.'
+                      : notifPerm === 'denied'
+                      ? 'Notifications are blocked. Enable them in your browser or phone site settings.'
+                      : notifPerm === 'unsupported'
+                      ? 'This browser does not support system notifications.'
+                      : 'Allow notifications so Velvet Journal can remind you daily.'}
+                  </span>
+                </div>
+                {notifPerm === 'default' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={async () => {
+                      const p = await requestNotificationPermission();
+                      setNotifPerm(p);
+                      onNotify(p === 'granted' ? 'Notifications enabled' : 'Permission not granted', p !== 'granted');
+                    }}
+                  >
+                    Allow
+                  </button>
+                )}
+                {notifPerm === 'granted' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={async () => {
+                      const ok = await sendDiaryNotification(
+                        'Velvet Journal',
+                        'Daily reminder test — your streak stays alive when you write today!'
+                      );
+                      onNotify(ok ? 'Test notification sent' : 'Could not display notification', !ok);
+                    }}
+                  >
+                    Send test
+                  </button>
+                )}
+              </div>
               <p className="settings-desc">
-                Keep Velvet Journal open or installed as a Windows/Android app to receive a daily reminder at{' '}
+                Keep Velvet Journal open or installed as a Windows / Android app to receive a daily reminder at{' '}
                 {settings.reminderTime}.
               </p>
             </>
@@ -687,38 +783,67 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     Fingerprint / Face Unlock
                   </span>
                   <span className="setting-row-desc">
-                    Use Windows Hello, Face ID, Touch ID, or Android biometrics to unlock Velvet Journal (4-digit PIN remains required as backup).
+                    {isNativeAndroid && isOfflineMode()
+                      ? 'Instant offline Android AppLock (native BiometricPrompt — no passkey delay). 4-digit PIN stays as backup.'
+                      : 'Fast device-bound Windows Hello, Face ID, Touch ID, or Android biometrics (4-digit PIN stays as backup). If you added this device earlier, remove and re-add once to skip the passkey picker.'}
                   </span>
                   {!user.pinEnabled && (
                     <span className="setting-row-desc" style={{ color: 'var(--accent)', marginTop: 4 }}>
                       Enable a 4-digit PIN above first to register this device.
                     </span>
                   )}
-                  {isOfflineMode() && (
+                  {isOfflineMode() && !isNativeAndroid && (
                     <span className="setting-row-desc" style={{ color: 'var(--text-muted)', marginTop: 4 }}>
-                      Requires online HTTPS connection (use your 4-digit PIN offline).
+                      Offline browser mode uses your 4-digit PIN. Native Android APK and online HTTPS support biometrics.
                     </span>
                   )}
-                  {!isOfflineMode() && biometricAvailable === false && (
+                  {!(isOfflineMode() && !isNativeAndroid) && biometricAvailable === false && (
                     <span className="setting-row-desc" style={{ color: 'var(--text-muted)', marginTop: 4 }}>
-                      No built-in fingerprint, face unlock, or Windows Hello sensor detected in this browser.
+                      No built-in fingerprint, face unlock, or Windows Hello sensor detected on this device.
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${biometricCreds.length === 0 ? 'btn-primary' : ''}`}
-                  style={{ flexShrink: 0 }}
-                  disabled={biometricBusy || !user.pinEnabled || isOfflineMode() || biometricAvailable === false}
-                  onClick={() => void handleRegisterBiometric()}
-                >
-                  {biometricBusy
-                    ? 'Waiting…'
-                    : biometricCreds.length > 0
-                    ? 'Add device'
-                    : 'Enable'}
-                </button>
+                {isNativeAndroid && isOfflineMode() ? (
+                  <Toggle
+                    checked={nativeBioEnabled}
+                    onChange={(next) => void handleToggleNativeBiometric(next)}
+                    ariaLabel="Native Android Fingerprint / Face Unlock"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${biometricCreds.length === 0 ? 'btn-primary' : ''}`}
+                    style={{ flexShrink: 0 }}
+                    disabled={biometricBusy || !user.pinEnabled || isOfflineMode() || biometricAvailable === false}
+                    onClick={() => void handleRegisterBiometric()}
+                  >
+                    {biometricBusy
+                      ? 'Waiting…'
+                      : biometricCreds.length > 0
+                      ? 'Add device'
+                      : 'Enable'}
+                  </button>
+                )}
               </div>
+              {(biometricCreds.length > 0 || (isNativeAndroid && isOfflineMode() && nativeBioEnabled)) && (
+                <div className="setting-row">
+                  <div className="setting-row-text">
+                    <span className="setting-row-title">Auto-prompt on lock screen</span>
+                    <span className="setting-row-desc">
+                      Automatically trigger Fingerprint / Face / Windows Hello as soon as Velvet Journal locks (like mobile AppLock).
+                    </span>
+                  </div>
+                  <Toggle
+                    checked={autoBiometric}
+                    onChange={(next) => {
+                      setAutoBiometric(next);
+                      setAutoBiometricEnabled(next);
+                      onNotify(next ? 'Auto-prompt biometrics turned on' : 'Auto-prompt biometrics turned off');
+                    }}
+                    ariaLabel="Auto-prompt biometrics on lock screen"
+                  />
+                </div>
+              )}
               {biometricCreds.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: -4 }}>
                   {biometricCreds.map((c) => (
@@ -1958,23 +2083,79 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 <button
                   type="button"
                   className="btn btn-sm btn-danger"
-                  onClick={async () => {
-                    if (!window.confirm('Delete your account and all diary entries permanently?')) return;
+                  onClick={() => {
                     if (user.pinEnabled) {
                       onOpenDeleteConfirm();
                       return;
                     }
-                    try {
-                      await api.deleteAccount();
-                      onSignedOut();
-                    } catch (err) {
-                      onNotify(err instanceof Error ? err.message : 'Could not delete account', true);
-                    }
+                    setDeletePw('');
+                    setDeleteConfirmOpen(true);
                   }}
                 >
                   Delete account
                 </button>
               </div>
+              {deleteConfirmOpen && !user.pinEnabled && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: 12,
+                    borderRadius: 10,
+                    border: '1px solid var(--danger, #e53935)',
+                    background: 'var(--bg-elevated)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>
+                    Permanently delete your account and all diary entries?
+                  </span>
+                  {user.hasPassword && !isOfflineMode() && (
+                    <input
+                      type="password"
+                      className="pd-input"
+                      autoComplete="current-password"
+                      placeholder="Enter your account password to confirm"
+                      value={deletePw}
+                      onChange={(e) => setDeletePw(e.target.value)}
+                    />
+                  )}
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      disabled={deleteBusy || (Boolean(user.hasPassword) && !isOfflineMode() && !deletePw)}
+                      onClick={async () => {
+                        setDeleteBusy(true);
+                        try {
+                          await api.deleteAccount('', deletePw);
+                          setDeleteConfirmOpen(false);
+                          setDeletePw('');
+                          onSignedOut();
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Could not delete account', true);
+                        } finally {
+                          setDeleteBusy(false);
+                        }
+                      }}
+                    >
+                      {deleteBusy ? 'Deleting…' : 'Confirm delete'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={deleteBusy}
+                      onClick={() => {
+                        setDeleteConfirmOpen(false);
+                        setDeletePw('');
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
           </div>

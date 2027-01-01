@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Delete, Fingerprint, Lock } from 'lucide-react';
+import { clearPrefetchedBiometricOptions, prefetchBiometricUnlockOptions } from '../webauthn';
 
 interface PinLockOverlayProps {
   mode: 'unlock' | 'setup' | 'change-current' | 'change-new' | 'disable' | 'confirm-delete';
   webauthnEnabled?: boolean;
+  autoPromptBiometric?: boolean;
   onComplete: (pin: string) => Promise<void>;
   onWebAuthn?: () => Promise<void>;
   onCancel?: () => void;
@@ -13,6 +15,7 @@ interface PinLockOverlayProps {
 export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
   mode,
   webauthnEnabled,
+  autoPromptBiometric = false,
   onComplete,
   onWebAuthn,
   onCancel,
@@ -21,10 +24,12 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const autoPromptedRef = useRef(false);
 
   useEffect(() => {
     setPin('');
     setError('');
+    autoPromptedRef.current = false;
   }, [mode]);
 
   const tryFinish = async (nextPin: string) => {
@@ -70,6 +75,21 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (mode !== 'unlock' || !webauthnEnabled || !onWebAuthn) return;
+    void prefetchBiometricUnlockOptions();
+    if (autoPromptBiometric && !autoPromptedRef.current) {
+      autoPromptedRef.current = true;
+      const timer = window.setTimeout(() => {
+        void handleBiometric();
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+    return () => {
+      clearPrefetchedBiometricOptions();
+    };
+  }, [mode, webauthnEnabled, autoPromptBiometric]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

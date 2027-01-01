@@ -36,7 +36,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, isOfflineMode } from '../api';
 import { sanitizeEntryHtml } from '../sanitizeHtml';
 import { EDITOR_TEXT_COLORS, getFontStack, MOOD_META, t } from '../constants';
 import type { Entry, Settings, Tag } from '../types';
@@ -108,7 +108,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
 }) => {
   const [title, setTitle] = useState(entry.title);
   const [entryDate, setEntryDate] = useState(toDatetimeLocalValue(entry.entryDate));
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'offline' | 'error'>('idle');
   const [wordCount, setWordCount] = useState(0);
   const [charCount, setCharCount] = useState(0);
   const [rtlOverride, setRtlOverride] = useState<boolean>(settings.rtlText);
@@ -151,10 +151,19 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     const pending = pendingPatchRef.current;
     if (pending && !readOnly) {
       pendingPatchRef.current = null;
+      const draftKey = `vj_draft_${pending.id}`;
+      try {
+        localStorage.setItem(draftKey, JSON.stringify({ patch: pending.patch, savedAt: Date.now() }));
+      } catch {}
       void api
         .updateEntry(pending.id, pending.patch)
-        .then((res) => onEntryUpdated(res.entry))
-        .catch(() => {});
+        .then((res) => {
+          try { localStorage.removeItem(draftKey); } catch {}
+          onEntryUpdated(res.entry);
+        })
+        .catch(() => {
+          // keep local draft so it retries automatically when online
+        });
     }
   };
 
@@ -179,11 +188,70 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     setColorOpen(false);
     setMoreOpen(false);
     if (editorRef.current) {
-      const rawHtml = entry.bodyHtml && entry.bodyHtml.trim() ? entry.bodyHtml : plainToHtml(entry.body);
+      let rawHtml = entry.bodyHtml && entry.bodyHtml.trim() ? entry.bodyHtml : plainToHtml(entry.body);
+      // Restore unsynced local recovery draft if a network drop interrupted the last save
+      try {
+        const draftRaw = localStorage.getItem(`vj_draft_${entry.id}`);
+        if (draftRaw) {
+          const draft = JSON.parse(draftRaw) as { patch?: { title?: string; bodyHtml?: string; body?: string } };
+          if (draft?.patch) {
+            if (typeof draft.patch.title === 'string') {
+              titleRef.current = draft.patch.title;
+              setTitle(draft.patch.title);
+            }
+            if (typeof draft.patch.bodyHtml === 'string') rawHtml = draft.patch.bodyHtml;
+            else if (typeof draft.patch.body === 'string') rawHtml = plainToHtml(draft.patch.body);
+            pendingPatchRef.current = { id: entry.id, patch: draft.patch };
+            setSaveState(navigator.onLine ? 'saving' : 'offline');
+          }
+        }
+      } catch {
+        // ignore corrupt draft
+      }
       editorRef.current.innerHTML = sanitizeEntryHtml(rawHtml);
     }
     syncCounts();
   }, [entry.id]);
+
+  // Retry any locally buffered draft when internet returns
+  useEffect(() => {
+    const syncDraft = () => {
+      if (readOnly || !navigator.onLine) {
+        if (!navigator.onLine && pendingPatchRef.current) setSaveState('offline');
+        return;
+      }
+      const id = activeIdRef.current;
+      let patch = pendingPatchRef.current?.id === id ? pendingPatchRef.current.patch : null;
+      if (!patch) {
+        try {
+          const raw = localStorage.getItem(`vj_draft_${id}`);
+          if (raw) patch = (JSON.parse(raw) as { patch?: typeof patch }).patch || null;
+        } catch {}
+      }
+      if (!patch) return;
+      setSaveState('saving');
+      void api
+        .updateEntry(id, patch)
+        .then((res) => {
+          pendingPatchRef.current = null;
+          try { localStorage.removeItem(`vj_draft_${id}`); } catch {}
+          if (activeIdRef.current === id) setSaveState('saved');
+          onEntryUpdated(res.entry);
+        })
+        .catch(() => {
+          if (activeIdRef.current === id) setSaveState(navigator.onLine ? 'error' : 'offline');
+        });
+    };
+    const onOffline = () => {
+      if (activeIdRef.current && pendingPatchRef.current) setSaveState('offline');
+    };
+    window.addEventListener('online', syncDraft);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', syncDraft);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [readOnly, entry.id]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -223,10 +291,15 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   const scheduleAutoSave = (patch: Partial<{ title: string; body: string; bodyHtml: string; entryDate: string }>) => {
     if (readOnly) return;
     const targetId = entry.id;
-    pendingPatchRef.current = {
-      id: targetId,
-      patch: { ...(pendingPatchRef.current?.id === targetId ? pendingPatchRef.current.patch : {}), ...patch },
-    };
+    const mergedPatch = { ...(pendingPatchRef.current?.id === targetId ? pendingPatchRef.current.patch : {}), ...patch };
+    pendingPatchRef.current = { id: targetId, patch: mergedPatch };
+    try {
+      localStorage.setItem(`vj_draft_${targetId}`, JSON.stringify({ patch: mergedPatch, savedAt: Date.now() }));
+    } catch {}
+    if (!navigator.onLine) {
+      setSaveState('offline');
+      return;
+    }
     setSaveState('saving');
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(async () => {
@@ -235,11 +308,20 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
       if (!toSave) return;
       try {
         const res = await api.updateEntry(toSave.id, toSave.patch);
-        if (activeIdRef.current === toSave.id) setSaveState('saved');
+        try { localStorage.removeItem(`vj_draft_${toSave.id}`); } catch {}
+        if (activeIdRef.current === toSave.id) setSaveState(isOfflineMode() ? 'offline' : 'saved');
         onEntryUpdated(res.entry);
       } catch (err) {
-        setSaveState('idle');
-        onNotify(err instanceof Error ? err.message : 'Auto-save failed', true);
+        pendingPatchRef.current = toSave;
+        setSaveState(!navigator.onLine ? 'offline' : 'error');
+        onNotify(
+          !navigator.onLine
+            ? 'Offline — saved locally. Will sync when back online.'
+            : err instanceof Error
+            ? err.message
+            : 'Auto-save failed — saved locally',
+          true
+        );
       }
     }, 360);
   };
@@ -915,7 +997,22 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
           <div className="editor-footer-meta">
             <span>{wordCount} words</span>
             <span>{charCount} characters</span>
-            <span>{saveState === 'saving' ? t(lang, 'saving') : 'Auto-saved'}</span>
+            <span
+              className={`save-status-pill save-${saveState}`}
+              role="status"
+              aria-live="polite"
+            >
+              <span className="save-status-dot" aria-hidden="true" />
+              {saveState === 'saving'
+                ? t(lang, 'saving')
+                : saveState === 'offline'
+                ? 'Offline — saved locally'
+                : saveState === 'error'
+                ? 'Saved locally (retrying)'
+                : isOfflineMode()
+                ? 'Saved locally'
+                : 'Saved'}
+            </span>
           </div>
         </div>
       </div>

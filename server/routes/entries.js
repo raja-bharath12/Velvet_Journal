@@ -29,7 +29,7 @@ const {
 const router = express.Router();
 router.use(requireAuth, requireUnlocked);
 
-const ALLOWED_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.webm', '.m4a', '.mp3', '.ogg', '.wav', '.mp4']);
+const ALLOWED_EXTS = new Set(['.webm', '.m4a', '.mp3', '.ogg', '.wav', '.mp4']);
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
@@ -41,8 +41,7 @@ const storage = multer.diskStorage({
       else if (/^audio\/ogg/i.test(file.mimetype)) safeExt = '.ogg';
       else if (/^audio\/wav/i.test(file.mimetype)) safeExt = '.wav';
       else if (/^audio\/(mp4|m4a|x-m4a)/i.test(file.mimetype)) safeExt = '.m4a';
-      else if (/^audio\/mpeg/i.test(file.mimetype)) safeExt = '.mp3';
-      else safeExt = '.png';
+      else safeExt = '.mp3';
     }
     cb(null, `${crypto.randomUUID()}${safeExt}`);
   },
@@ -52,10 +51,8 @@ const upload = multer({
   storage,
   limits: { fileSize: 20 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    const ok =
-      /^image\/(jpeg|png|webp|gif)$/i.test(file.mimetype) ||
-      /^audio\/(webm|ogg|wav|mpeg|mp4|m4a|x-m4a|aac)/i.test(file.mimetype);
-    cb(ok ? null : new Error('Only images (JPEG, PNG, WebP, GIF) and audio voice notes are supported.'), ok);
+    const ok = /^audio\/(webm|ogg|wav|mpeg|mp4|m4a|x-m4a|aac)/i.test(file.mimetype);
+    cb(ok ? null : new Error('Only audio voice notes are supported. Image uploads are disabled.'), ok);
   },
 });
 
@@ -514,54 +511,6 @@ router.delete('/attachments/:id', (req, res) => {
   removeUploadedFile(att.filename);
   db.prepare(`DELETE FROM attachments WHERE id = ? AND user_id = ?`).run(att.id, req.user.id);
   return res.json({ ok: true });
-});
-
-router.get('/gallery', (req, res) => {
-  const rows = db
-    .prepare(`
-      SELECT a.id, a.entry_id, a.filename, a.original_name, a.mime_type, a.size, a.created_at,
-             e.title AS entry_title, e.entry_date, e.mood
-      FROM attachments a
-      INNER JOIN entries e ON e.id = a.entry_id
-      WHERE a.user_id = ? AND e.deleted_at IS NULL AND a.mime_type LIKE 'image/%'
-      ORDER BY e.entry_date DESC, a.created_at DESC
-    `)
-    .all(req.user.id);
-
-  const lockedSet = getLockedDateSet(req.user.id);
-  const unlockedSet = getUnlockedDateSet(req.session.id);
-  const visible = rows.filter((r) => {
-    const dk = dateKeyFromIso(r.entry_date);
-    return !(lockedSet.has(dk) && !unlockedSet.has(dk));
-  });
-
-  const total = visible.length;
-  const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : NaN;
-  const rawOffset = req.query.offset !== undefined ? Number(req.query.offset) : 0;
-  const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
-  const page =
-    Number.isFinite(rawLimit) && rawLimit > 0
-      ? visible.slice(offset, offset + Math.min(500, Math.floor(rawLimit)))
-      : offset > 0
-      ? visible.slice(offset)
-      : visible;
-
-  return res.json({
-    total,
-    hasMore: offset + page.length < total,
-    images: page.map((r) => ({
-      id: r.id,
-      entryId: r.entry_id,
-      url: `/uploads/${r.filename}`,
-      originalName: r.original_name,
-      mimeType: r.mime_type,
-      size: r.size,
-      createdAt: r.created_at,
-      entryTitle: r.entry_title,
-      entryDate: r.entry_date,
-      mood: r.mood === null ? null : Number(r.mood),
-    })),
-  });
 });
 
 module.exports = router;

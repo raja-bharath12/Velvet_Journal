@@ -24,7 +24,6 @@ interface EntriesViewProps {
   onEntryRemoved: (id: string) => void;
   onRefreshAll: () => Promise<void>;
   onOpenCreateTag: () => void;
-  onPreviewImage: (url: string) => void;
   onUnlockDay: (dateKey: string) => void;
   onNotify: (msg: string, isError?: boolean) => void;
   filterDateLabel?: string | null;
@@ -61,7 +60,6 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   onEntryRemoved,
   onRefreshAll,
   onOpenCreateTag,
-  onPreviewImage,
   onUnlockDay,
   onNotify,
   filterDateLabel,
@@ -242,7 +240,6 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                     </button>
                   );
                 }
-                const imgs = entry.attachments.filter((a) => a.kind !== 'audio' && !a.mimeType.startsWith('audio/'));
                 const auds = entry.attachments.filter((a) => a.kind === 'audio' || a.mimeType.startsWith('audio/'));
                 return (
                   <button
@@ -262,13 +259,6 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                     </div>
                     {entry.title && <p className="entry-card-title">{entry.title}</p>}
                     <p className="entry-card-excerpt">{entry.body || (auds.length > 0 ? 'Voice note attached' : 'Start writing…')}</p>
-                    {settings.showImagesInFeed && imgs.length > 0 && (
-                      <div className="entry-card-thumbs">
-                        {imgs.slice(0, 4).map((a) => (
-                          <img key={a.id} src={a.url} alt={a.originalName} loading="lazy" />
-                        ))}
-                      </div>
-                    )}
                     {((settings.showTags && settings.showTagsOnCard && entry.tags.length > 0) || entry.weather) && (
                       <div className="entry-card-tags">
                         {entry.weather && (
@@ -335,7 +325,6 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
             onEntryRemoved={onEntryRemoved}
             onRefreshAll={onRefreshAll}
             onOpenCreateTag={onOpenCreateTag}
-            onPreviewImage={onPreviewImage}
             onNotify={onNotify}
           />
         )}

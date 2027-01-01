@@ -870,13 +870,6 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
               </div>
 
               <div className="setting-row">
-                <span className="setting-row-title">Show images in feed</span>
-                <Toggle
-                  checked={settings.showImagesInFeed}
-                  onChange={(v) => void onUpdateSettings({ showImagesInFeed: v })}
-                />
-              </div>
-              <div className="setting-row">
                 <span className="setting-row-title">Show time on entry card</span>
                 <Toggle
                   checked={settings.showTimeOnCard}
@@ -1256,7 +1249,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     </div>
                     <div className="stat-card">
                       <div className="stat-card-value">{(storageStats.uploadsBytes / 1024).toFixed(1)} KB</div>
-                      <div className="stat-card-label">{storageStats.totalImages} img • {storageStats.totalAudio} audio</div>
+                      <div className="stat-card-label">{storageStats.totalAudio} voice note{storageStats.totalAudio === 1 ? '' : 's'}</div>
                     </div>
                   </div>
                 </>
@@ -1501,7 +1494,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
               </div>
               <p className="settings-desc">
                 Free, private, open-architecture personal journal with rich text editing, voice notes, mood
-                analytics, gallery, tags, backup/import, and PIN security.
+                analytics, tags, backup/import, and PIN security.
               </p>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <a className="btn btn-sm" href="/privacy.html" target="_blank" rel="noreferrer">

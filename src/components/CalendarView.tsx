@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ImagePlus, Lock, Mic, Plus, SmilePlus, Unlock } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Lock, Mic, Plus, SmilePlus, Unlock } from 'lucide-react';
 import { t } from '../constants';
 import type { Entry, Settings, Tag } from '../types';
 import { MoodIcon } from './MoodIcon';
@@ -26,7 +26,6 @@ interface CalendarViewProps {
   onEntryRemoved: (id: string) => void;
   onRefreshAll: () => Promise<void>;
   onOpenCreateTag: () => void;
-  onPreviewImage: (url: string) => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -80,7 +79,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onEntryRemoved,
   onRefreshAll,
   onOpenCreateTag,
-  onPreviewImage,
   onNotify,
 }) => {
   const now = new Date();
@@ -89,7 +87,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [selectedDay, setSelectedDay] = useState<string>(dateKey(now.getFullYear(), now.getMonth(), now.getDate()));
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
   const [sortAsc, setSortAsc] = useState(false);
-  const [autoAction, setAutoAction] = useState<'mood' | 'voice' | 'image' | null>(null);
+  const [autoAction, setAutoAction] = useState<'mood' | 'voice' | null>(null);
   const todayStr = dateKey(now.getFullYear(), now.getMonth(), now.getDate());
   const lockedSet = useMemo(() => new Set(lockedDates || []), [lockedDates]);
   const unlockedSet = useMemo(() => new Set(unlockedDates || []), [unlockedDates]);
@@ -191,7 +189,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const activeEntry = entries.find((e) => e.id === selectedEntryId) || null;
 
-  const startQuickEntry = async (action: 'mood' | 'voice' | 'image' | null = null) => {
+  const startQuickEntry = async (action: 'mood' | 'voice' | null = null) => {
     if (isSelectedDayFuture) {
       onNotify('Future dates cannot be edited until that day arrives.', true);
       return;
@@ -507,9 +505,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <button type="button" className="btn btn-sm" disabled={isSelectedDayFuture} onClick={() => void startQuickEntry('voice')}>
                     <Mic size={15} /> Voice note
                   </button>
-                  <button type="button" className="btn btn-sm" disabled={isSelectedDayFuture} onClick={() => void startQuickEntry('image')}>
-                    <ImagePlus size={15} /> Add images
-                  </button>
                 </div>
               </>
             )}
@@ -536,7 +531,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             }}
             onRefreshAll={onRefreshAll}
             onOpenCreateTag={onOpenCreateTag}
-            onPreviewImage={onPreviewImage}
             onNotify={onNotify}
           />
         )}

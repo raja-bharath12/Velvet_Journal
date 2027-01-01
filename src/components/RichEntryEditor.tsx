@@ -10,7 +10,6 @@ import {
   CheckSquare,
   ChevronDown,
   Copy,
-  ImagePlus,
   Indent,
   Italic,
   Link2,
@@ -49,7 +48,7 @@ interface RichEntryEditorProps {
   isDeleted: boolean;
   isReadOnlyPast?: boolean;
   onUnlockPastEdit?: () => void;
-  autoAction?: 'mood' | 'voice' | 'image' | null;
+  autoAction?: 'mood' | 'voice' | null;
   onAutoActionHandled?: () => void;
   onBack: () => void;
   onEntryUpdated: (entry: Entry) => void;
@@ -57,7 +56,6 @@ interface RichEntryEditorProps {
   onEntryRemoved: (id: string) => void;
   onRefreshAll: () => Promise<void>;
   onOpenCreateTag: () => void;
-  onPreviewImage: (url: string) => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -105,7 +103,6 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   onEntryRemoved,
   onRefreshAll,
   onOpenCreateTag,
-  onPreviewImage,
   onNotify,
 }) => {
   const [title, setTitle] = useState(entry.title);
@@ -123,11 +120,9 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
 
   const [recording, setRecording] = useState(false);
   const [recordSecs, setRecordSecs] = useState(0);
-  const [uploading, setUploading] = useState(false);
   const [fetchingWeather, setFetchingWeather] = useState(false);
 
   const editorRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const saveTimerRef = useRef<number | null>(null);
   const pendingPatchRef = useRef<{
     id: string;
@@ -209,7 +204,6 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   useEffect(() => {
     if (!autoAction || readOnly) return;
     if (autoAction === 'mood') setMoodOpen(true);
-    if (autoAction === 'image') fileInputRef.current?.click();
     if (autoAction === 'voice') void startRecording();
     onAutoActionHandled?.();
   }, [autoAction]);
@@ -347,15 +341,12 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
 
   const handleUploadFiles = async (files: File[]) => {
     if (!files.length || readOnly) return;
-    setUploading(true);
     try {
       const res = await api.uploadAttachments(entry.id, files);
       onEntryUpdated({ ...entry, attachments: [...entry.attachments, ...res.attachments] });
-      onNotify(`Added ${res.attachments.length} file${res.attachments.length === 1 ? '' : 's'}`);
+      onNotify('Voice note saved');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Upload failed', true);
-    } finally {
-      setUploading(false);
     }
   };
 
@@ -465,7 +456,6 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     }
   };
 
-  const imageAtts = entry.attachments.filter((a) => a.kind !== 'audio' && !a.mimeType.startsWith('audio/'));
   const audioAtts = entry.attachments.filter((a) => a.kind === 'audio' || a.mimeType.startsWith('audio/'));
   const fontStack = getFontStack(settings.fontFamily);
   const lang = settings.language;
@@ -510,9 +500,6 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                 <Check size={15} />
               </span>
               <span className="tb-sep" />
-              <button type="button" className="tb-btn" title="Add image" disabled={uploading} onClick={() => fileInputRef.current?.click()}>
-                <ImagePlus size={15} />
-              </button>
               <button
                 type="button"
                 className={`tb-btn ${recording ? 'recording' : ''}`}
@@ -688,17 +675,6 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
             </>
           )}
         </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp,image/gif"
-          multiple
-          hidden
-          onChange={(e) => {
-            if (e.target.files?.length) void handleUploadFiles(Array.from(e.target.files));
-            e.target.value = '';
-          }}
-        />
       </div>
 
       {/* Live Voice Recording Indicator */}
@@ -933,22 +909,6 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
               }
             }}
           />
-
-          {/* Photo Attachments */}
-          {imageAtts.length > 0 && (
-            <div className="editor-attachments">
-              {imageAtts.map((att) => (
-                <div key={att.id} className="editor-att-card">
-                  <img src={att.url} alt={att.originalName} onClick={() => onPreviewImage(att.url)} />
-                  {!readOnly && (
-                    <button type="button" className="editor-att-remove" onClick={() => void handleRemoveAttachment(att.id)}>
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
 
           <div className="editor-footer-meta">
             <span>{wordCount} words</span>

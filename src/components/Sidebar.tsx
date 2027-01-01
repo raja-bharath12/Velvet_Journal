@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Globe,
-  Image as ImageIcon,
   Lightbulb,
   Menu,
   Plus,
@@ -135,16 +134,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <Globe size={17} />
             {!collapsed && <span className="nav-item-label">{t(lang, 'explore')}</span>}
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item ${activeView === 'gallery' ? 'active' : ''}`}
-            onClick={() => pickView('gallery')}
-            title={t(lang, 'gallery')}
-          >
-            <ImageIcon size={17} />
-            {!collapsed && <span className="nav-item-label">{t(lang, 'gallery')}</span>}
           </button>
 
           {settings.showTags && (

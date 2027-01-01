@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Calendar, Globe, Image as ImageIcon, Lock, Menu, Plus, SlidersHorizontal, X } from 'lucide-react';
+import { Calendar, Globe, Lock, Menu, Plus, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react';
 import { api, isOfflineMode, setOnLockedHandler } from './api';
 import { lockDriveVault, scheduleDriveSync } from './driveSync';
 import { signOutFirebase } from './firebase';
@@ -8,7 +8,6 @@ import { CalendarView } from './components/CalendarView';
 import { DayLockModal, type DayLockModalMode } from './components/DayLockModal';
 import { EntriesView } from './components/EntriesView';
 import { ExploreView } from './components/ExploreView';
-import { GalleryView } from './components/GalleryView';
 import { IdeaModal } from './components/IdeaModal';
 import { PinLockOverlay } from './components/PinLockOverlay';
 import { SettingsOverlay } from './components/SettingsOverlay';
@@ -18,7 +17,6 @@ import { APP_NAME, t } from './constants';
 import type {
   ActiveView,
   Entry,
-  GalleryImage,
   Settings,
   SettingsSection,
   StatsResponse,
@@ -62,7 +60,6 @@ export const App: React.FC = () => {
   const [allEntriesForCal, setAllEntriesForCal] = useState<Entry[]>([]);
   const [onThisDay, setOnThisDay] = useState<Entry[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
-  const [gallery, setGallery] = useState<GalleryImage[]>([]);
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [statsPeriod, setStatsPeriod] = useState<'month' | 'year' | 'all'>('month');
   const [statsYear, setStatsYear] = useState(now.getFullYear());
@@ -85,7 +82,6 @@ export const App: React.FC = () => {
     dateKey?: string | null;
   } | null>(null);
   const [pendingCurrentPin, setPendingCurrentPin] = useState('');
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -211,11 +207,6 @@ export const App: React.FC = () => {
     setAllEntriesForCal(res.entries);
   }, []);
 
-  const loadGallery = useCallback(async () => {
-    const res = await api.getGallery();
-    setGallery(res.images);
-  }, []);
-
   const loadStats = useCallback(async () => {
     const res = await api.getStats({ period: statsPeriod, year: statsYear, month: statsMonth, today: localDateKey() });
     setStats(res);
@@ -236,11 +227,10 @@ export const App: React.FC = () => {
       loadTags(),
       loadEntries(),
       ...(isFiltered ? [loadAllForCalendar()] : []),
-      loadGallery(),
       loadStats(),
       loadOnThisDay(),
     ]);
-  }, [debouncedSearch, activeView, filterDate, loadTags, loadEntries, loadAllForCalendar, loadGallery, loadStats, loadOnThisDay]);
+  }, [debouncedSearch, activeView, filterDate, loadTags, loadEntries, loadAllForCalendar, loadStats, loadOnThisDay]);
 
   const [autoLockMin, setAutoLockMin] = useState<number>(() => {
     const raw = Number(localStorage.getItem('vj_autolock_min') ?? '2');
@@ -275,12 +265,10 @@ export const App: React.FC = () => {
         setTagModalOpen(false);
         setIdeaModalOpen(false);
         setDayLockModal(null);
-        setLightboxUrl(null);
         setSelectedEntryId(null);
         if (user.pinEnabled) {
           setEntries([]);
           setAllEntriesForCal([]);
-          setGallery([]);
           setOnThisDay([]);
           setStats(null);
         }
@@ -395,7 +383,7 @@ export const App: React.FC = () => {
     if (!user || user.isLocked) return;
     const qs = new URLSearchParams(window.location.search);
     const v = qs.get('view');
-    if (v === 'calendar' || v === 'explore' || v === 'gallery') setActiveView(v);
+    if (v === 'calendar' || v === 'explore') setActiveView(v);
     if (qs.get('action') === 'new') {
       window.history.replaceState({}, '', '/');
       void handleCreateEntry().then((created) => {
@@ -451,7 +439,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!user || !settings || user.isLocked) return;
     void loadTags();
-    void loadGallery();
     if (debouncedSearch || activeView === 'tag' || activeView === 'deleted' || filterDate) {
       void loadAllForCalendar();
     }
@@ -471,10 +458,6 @@ export const App: React.FC = () => {
     if (!user || !settings || user.isLocked) return;
     void loadOnThisDay();
   }, [user?.id, user?.isLocked, loadOnThisDay]);
-
-  useEffect(() => {
-    if (user && !user.isLocked && activeView === 'gallery') void loadGallery();
-  }, [user, activeView, loadGallery]);
 
   const handleUpdateSettings = async (patch: Partial<Settings>) => {
     try {
@@ -501,7 +484,6 @@ export const App: React.FC = () => {
     setEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
     setAllEntriesForCal((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
     void loadTags();
-    void loadGallery();
     void loadStats();
     scheduleDriveSync();
   };
@@ -634,7 +616,6 @@ export const App: React.FC = () => {
             setSettings(null);
             setEntries([]);
             setAllEntriesForCal([]);
-            setGallery([]);
             setTags([]);
             setStats(null);
           }}
@@ -764,7 +745,6 @@ export const App: React.FC = () => {
               setAttachTagToEntryId(selectedEntryId);
               setTagModalOpen(true);
             }}
-            onPreviewImage={setLightboxUrl}
             onUnlockDay={(dk) => setDayLockModal({ mode: 'unlock', dateKey: dk })}
             onNotify={notify}
             filterDateLabel={filterDate}
@@ -834,7 +814,6 @@ export const App: React.FC = () => {
               setAttachTagToEntryId(null);
               setTagModalOpen(true);
             }}
-            onPreviewImage={setLightboxUrl}
             onNotify={notify}
           />
         )}
@@ -866,19 +845,6 @@ export const App: React.FC = () => {
           />
         )}
 
-        {activeView === 'gallery' && (
-          <GalleryView
-            images={gallery}
-            settings={settings}
-            onPreviewImage={setLightboxUrl}
-            onOpenEntry={(entryId) => {
-              setActiveView('entries');
-              setSelectedTagId(null);
-              setFilterDate(null);
-              setSelectedEntryId(entryId);
-            }}
-          />
-        )}
       </div>
 
       {/* Android / Mobile Bottom Navigation Bar with Center FAB */}
@@ -928,11 +894,11 @@ export const App: React.FC = () => {
         </button>
         <button
           type="button"
-          className={`mbn-btn ${activeView === 'gallery' ? 'active' : ''}`}
-          onClick={() => setActiveView('gallery')}
+          className={`mbn-btn ${settingsOpen ? 'active' : ''}`}
+          onClick={() => setSettingsOpen(true)}
         >
-          <ImageIcon size={19} />
-          <span>{t(settings.language, 'gallery')}</span>
+          <SettingsIcon size={19} />
+          <span>{t(settings.language, 'settings')}</span>
         </button>
       </nav>
 
@@ -957,7 +923,6 @@ export const App: React.FC = () => {
           setSettings(null);
           setEntries([]);
           setTags([]);
-          setGallery([]);
           setStats(null);
           setSelectedEntryId(null);
         }}
@@ -1077,7 +1042,6 @@ export const App: React.FC = () => {
               setSettings(null);
               setEntries([]);
               setTags([]);
-              setGallery([]);
               setStats(null);
               setSelectedEntryId(null);
               notify('Account deleted');
@@ -1089,20 +1053,6 @@ export const App: React.FC = () => {
             }
           }}
         />
-      )}
-
-      {lightboxUrl && (
-        <div className="modal-backdrop" onClick={() => setLightboxUrl(null)}>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ position: 'fixed', top: 18, right: 18, background: 'rgba(0,0,0,0.6)', color: '#fff' }}
-            onClick={() => setLightboxUrl(null)}
-          >
-            <X size={20} />
-          </button>
-          <img src={lightboxUrl} alt="Preview" className="lightbox-img" onClick={(e) => e.stopPropagation()} />
-        </div>
       )}
 
       <div className="toast-container">

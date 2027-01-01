@@ -18,7 +18,6 @@ import {
   signInWithGoogleForDrive,
   signOutFirebase,
 } from './firebase';
-import { prepareMediaForVault } from './imageCompress';
 import type { DriveSyncState, Entry, Settings, Tag } from './types';
 import {
   createVault,
@@ -833,17 +832,18 @@ export async function syncDriveNow(opts?: { includeAllMedia?: boolean }): Promis
         }
       }
 
-      // 6. Upload missing media attachments (compressed to WebP + thumbnail, then AES-256-GCM encrypted)
+      // 6. Upload missing voice-note audio attachments (encrypted before leaving device)
       for (const e of localEntries) {
         for (const a of e.attachments) {
+          if (!String(a.mimeType || '').startsWith('audio/')) continue;
           if (manifest.media[a.id] && !opts?.includeAllMedia) continue;
           if (manifest.media[a.id] && files.get(`media-${a.id}.enc`)) continue;
           try {
             const resp = await fetch(a.url, { credentials: 'include' });
             if (!resp.ok) continue;
             const blob = await resp.blob();
-            const prepared = await prepareMediaForVault(blob, a.mimeType);
-            const encMain = await encryptBytes(key, prepared.main, `media-${a.id}.enc`);
+            const rawBytes = new Uint8Array(await blob.arrayBuffer());
+            const encMain = await encryptBytes(key, rawBytes, `media-${a.id}.enc`);
             const upMain = await uploadDriveBytes(
               `media-${a.id}.enc`,
               encMain,
@@ -851,25 +851,11 @@ export async function syncDriveNow(opts?: { includeAllMedia?: boolean }): Promis
               files.get(`media-${a.id}.enc`)?.id
             );
 
-            let thumbFileId: string | undefined;
-            if (prepared.thumbnail) {
-              const encThumb = await encryptBytes(key, prepared.thumbnail, `media-${a.id}.thumb.enc`);
-              const upThumb = await uploadDriveBytes(
-                `media-${a.id}.thumb.enc`,
-                encThumb,
-                'application/octet-stream',
-                files.get(`media-${a.id}.thumb.enc`)?.id
-              );
-              thumbFileId = upThumb.id;
-            }
-
             manifest.media[a.id] = {
               fileId: upMain.id,
-              thumbFileId,
-              mimeType: prepared.mainMime,
-              thumbMimeType: prepared.thumbMime || undefined,
+              mimeType: a.mimeType,
               originalName: a.originalName,
-              size: prepared.main.length,
+              size: rawBytes.length,
               entryId: e.id,
               createdAt: a.createdAt,
             };

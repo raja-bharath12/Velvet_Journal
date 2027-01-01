@@ -145,19 +145,6 @@ export interface Entry {
   reason?: string;
 }
 
-export interface GalleryImage {
-  id: string;
-  entryId: string;
-  url: string;
-  originalName: string;
-  mimeType: string;
-  size: number;
-  createdAt: string;
-  entryTitle: string;
-  entryDate: string;
-  mood: number | null;
-}
-
 export interface SessionInfo {
   id: string;
   deviceLabel: string;
@@ -280,7 +267,7 @@ export interface Idea {
   createdAt: string;
 }
 
-export type ActiveView = 'entries' | 'calendar' | 'explore' | 'gallery' | 'deleted' | 'tag';
+export type ActiveView = 'entries' | 'calendar' | 'explore' | 'deleted' | 'tag';
 
 export type SettingsSection =
   | 'appearance'

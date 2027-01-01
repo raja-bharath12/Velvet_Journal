@@ -3,7 +3,7 @@
  * Activates automatically inside Android APK (Capacitor WebView) or when no backend server is reachable.
  * Keeps 100% of features (entries, rich HTML, voice notes, images, tags, stats, PIN lock) working offline!
  */
-import type { Attachment, Entry, GalleryImage, Idea, SessionInfo, Settings, StatsResponse, Tag, User } from './types';
+import type { Attachment, Entry, Idea, SessionInfo, Settings, StatsResponse, Tag, User } from './types';
 
 const STORE_KEY = 'velvet_journal_offline_db_v1';
 const IDB_NAME = 'velvet_journal_idb';
@@ -524,8 +524,12 @@ export const offlineApi = {
     const db = load();
     const target = db.entries.find((e) => e.id === entryId);
     if (!target) throw new Error('Entry not found');
+    const audioFiles = files.filter((f) => f.type.startsWith('audio/'));
+    if (audioFiles.length === 0) {
+      throw new Error('Only audio voice notes are supported. Image uploads are disabled.');
+    }
     const created: Attachment[] = [];
-    for (const f of files) {
+    for (const f of audioFiles) {
       const url = await fileToDataUrl(f);
       const att: Attachment = {
         id: uid(),
@@ -534,7 +538,7 @@ export const offlineApi = {
         filename: f.name,
         originalName: f.name,
         mimeType: f.type,
-        kind: f.type.startsWith('audio/') ? 'audio' : 'image',
+        kind: 'audio',
         size: f.size,
         createdAt: new Date().toISOString(),
       };
@@ -551,27 +555,6 @@ export const offlineApi = {
     }
     save(db);
     return { ok: true };
-  },
-  getGallery: async (): Promise<{ images: GalleryImage[] }> => {
-    const db = load();
-    const images: GalleryImage[] = [];
-    for (const e of db.entries.filter((x) => !x.deletedAt)) {
-      for (const a of e.attachments.filter((x) => !x.mimeType.startsWith('audio/'))) {
-        images.push({
-          id: a.id,
-          entryId: e.id,
-          url: a.url,
-          originalName: a.originalName,
-          mimeType: a.mimeType,
-          size: a.size,
-          createdAt: a.createdAt,
-          entryTitle: e.title,
-          entryDate: e.entryDate,
-          mood: e.mood,
-        });
-      }
-    }
-    return { images };
   },
   getTags: async () => {
     const db = load();

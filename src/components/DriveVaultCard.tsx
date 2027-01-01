@@ -256,8 +256,8 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
       </div>
 
       <p className="settings-desc" style={{ margin: 0 }}>
-        Back up your entries, photos, and voice notes privately to your own Google Drive. Only your backup password
-        can unlock it.
+        Back up your entries and voice notes privately to your own Google Drive. Only your backup password can
+        unlock it.
       </p>
 
       {syncState.email && (

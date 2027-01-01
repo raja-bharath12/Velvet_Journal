@@ -289,7 +289,7 @@ router.post('/import/zip', memUpload.single('file'), async (req, res) => {
     let totalExtracted = 0;
     let usedBytes = getUserStorageBytes(req.user.id);
     const preparedEntries = [];
-    const ALLOWED_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.webm', '.m4a', '.mp3', '.ogg', '.wav']);
+    const ALLOWED_EXTS = new Set(['.webm', '.m4a', '.mp3', '.ogg', '.wav']);
 
     for (const e of rawEntries) {
       const media = [];

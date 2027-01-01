@@ -4,7 +4,6 @@ import type {
   AuditLog,
   DayLockStatus,
   Entry,
-  GalleryImage,
   GeocodeCity,
   HistoricalEvent,
   Idea,
@@ -375,8 +374,6 @@ export const api = {
   },
 
   deleteAttachment: (id: string) => (useOffline ? offlineApi.deleteAttachment(id) : request<{ ok: boolean }>(`/api/attachments/${id}`, { method: 'DELETE' })),
-
-  getGallery: () => (useOffline ? offlineApi.getGallery() : request<{ images: GalleryImage[] }>('/api/gallery')),
 
   getTags: () => (useOffline ? offlineApi.getTags() : request<{ tags: Tag[] }>('/api/tags')),
 

@@ -96,6 +96,24 @@ const NAV_ITEMS: Array<{ id: SettingsSection; label: string; icon: React.ReactNo
   { id: 'rate', label: 'Rate app', icon: <Star size={16} /> },
 ];
 
+const SECTION_ORDER: SettingsSection[] = [...NAV_ITEMS.map((item) => item.id), 'profile'];
+
+function isSwipeBlockedTarget(target: EventTarget | null, boundary: HTMLElement | null): boolean {
+  let el = target instanceof HTMLElement ? target : null;
+  while (el && el !== boundary) {
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
+      return true;
+    }
+    if (el.scrollWidth > el.clientWidth + 4) {
+      const ov = getComputedStyle(el).overflowX;
+      if (ov === 'auto' || ov === 'scroll') return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
 export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   open,
   initialSection,
@@ -132,6 +150,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   onNotify,
 }) => {
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [slideDir, setSlideDir] = useState<'next' | 'prev' | null>(null);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(user.name);
   const [sessionsOpen, setSessionsOpen] = useState(false);
@@ -173,9 +192,59 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   const importJourneyRef = useRef<HTMLInputElement>(null);
   const importDayOneRef = useRef<HTMLInputElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const navRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const touchStartRef = useRef<{ x: number; y: number; time: number; blocked: boolean } | null>(null);
+
+  const selectSection = (next: SettingsSection, dir: 'next' | 'prev' | null = null) => {
+    if (next === section) return;
+    setSlideDir(dir);
+    setSection(next);
+    if (panelRef.current) panelRef.current.scrollTop = 0;
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const activeBtn = navRef.current?.querySelector('.settings-nav-item.active') as HTMLElement | null;
+    activeBtn?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [open, section]);
+
+  const handlePanelTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    touchStartRef.current = {
+      x: t.clientX,
+      y: t.clientY,
+      time: Date.now(),
+      blocked: isSwipeBlockedTarget(e.target, panelRef.current),
+    };
+  };
+
+  const handlePanelTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || start.blocked || e.changedTouches.length !== 1) return;
+    const dt = Date.now() - start.time;
+    if (dt > 700) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (Math.abs(dx) < 55 || Math.abs(dx) <= Math.abs(dy) * 1.4) return;
+    const idx = SECTION_ORDER.indexOf(section);
+    if (idx === -1) return;
+    if (dx < 0 && idx < SECTION_ORDER.length - 1) {
+      selectSection(SECTION_ORDER[idx + 1], 'next');
+    } else if (dx > 0 && idx > 0) {
+      selectSection(SECTION_ORDER[idx - 1], 'prev');
+    }
+  };
 
   useEffect(() => {
     if (open) {
+      setSlideDir(null);
       setSection(initialSection);
       setNameDraft(user.name);
       setEditingName(false);
@@ -319,13 +388,13 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
       <div className="settings-click-away" onClick={onClose} />
       <div className="settings-drawer" role="dialog" aria-modal="true" aria-label="Settings">
         {/* Settings Left Rail */}
-        <div className="settings-nav">
+        <div className="settings-nav" ref={navRef}>
           {NAV_ITEMS.map((item) => (
             <button
               key={item.id}
               type="button"
               className={`settings-nav-item ${section === item.id ? 'active' : ''}`}
-              onClick={() => setSection(item.id)}
+              onClick={() => selectSection(item.id, null)}
             >
               {item.icon}
               <span>{item.label}</span>
@@ -336,7 +405,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
           <button
             type="button"
             className={`settings-nav-item ${section === 'profile' ? 'active' : ''}`}
-            onClick={() => setSection('profile')}
+            onClick={() => selectSection('profile', null)}
           >
             <UserIcon size={16} />
             <span>Profile</span>
@@ -344,7 +413,12 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         </div>
 
         {/* Settings Active Panel */}
-        <div className="settings-panel">
+        <div
+          className="settings-panel"
+          ref={panelRef}
+          onTouchStart={handlePanelTouchStart}
+          onTouchEnd={handlePanelTouchEnd}
+        >
           <button
             type="button"
             className="icon-btn settings-panel-close"
@@ -354,6 +428,16 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
           >
             <X size={18} />
           </button>
+          <div
+            key={section}
+            className={
+              slideDir === 'next'
+                ? 'settings-panel-body slide-next'
+                : slideDir === 'prev'
+                ? 'settings-panel-body slide-prev'
+                : 'settings-panel-body'
+            }
+          >
           {section === 'appearance' && (
             <>
               <h2>Appearance</h2>
@@ -1893,6 +1977,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
               </div>
             </>
           )}
+          </div>
         </div>
       </div>
     </div>

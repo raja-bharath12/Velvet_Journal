@@ -1465,11 +1465,49 @@ button:disabled {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  touch-action: pan-y;
   padding: 18px 18px 24px;
   background: var(--bg-settings-panel);
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.settings-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+@keyframes settings-slide-next {
+  from {
+    opacity: 0.65;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes settings-slide-prev {
+  from {
+    opacity: 0.65;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.settings-panel-body.slide-next {
+  animation: settings-slide-next 180ms ease-out;
+}
+
+.settings-panel-body.slide-prev {
+  animation: settings-slide-prev 180ms ease-out;
 }
 
 .settings-panel-close {

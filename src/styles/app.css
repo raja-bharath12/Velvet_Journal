@@ -1479,6 +1479,7 @@ button:disabled {
   flex-shrink: 0;
   z-index: 3;
   background: var(--bg-settings-panel);
+  border-radius: 50%;
 }
 
 .settings-panel h2 {

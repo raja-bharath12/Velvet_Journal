@@ -90,14 +90,14 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
         if (me?.user) onUserUpdated(me.user);
       }
       if (res.phase === 'needs_setup') {
-        onNotify(`Connected ${res.email} via Firebase! Now create your Vault Password.`);
+        onNotify(`Connected ${res.email}. Now create your backup password.`);
       } else if (res.phase === 'vault_locked') {
-        onNotify(`Connected ${res.email}! Enter your Vault Password to unlock & sync.`);
+        onNotify(`Connected ${res.email}. Enter your backup password to sync.`);
       } else {
         onNotify(`Google Drive connected (${res.email})`);
       }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not connect Google Drive via Firebase', true);
+      onNotify(err instanceof Error ? err.message : 'Could not connect Google Drive', true);
     } finally {
       setBusy(false);
     }
@@ -219,9 +219,8 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
       `RECOVERY KEY: ${rk}`,
       '',
       'KEEP THIS FILE SAFE AND PRIVATE.',
-      'Velvet Journal uses zero-knowledge AES-256-GCM encryption.',
-      'Neither Velvet Journal nor Google can reset a forgotten Vault Password.',
-      'This Recovery Key is the only way to unlock your encrypted Drive vault if you forget your password.',
+      'This Recovery Key is the only way to unlock your Google Drive backup if you forget your password.',
+      'No one can reset a forgotten backup password.',
     ].join('\n');
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -237,7 +236,7 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13.5 }}>
           <ShieldCheck size={17} style={{ color: 'var(--accent)' }} />
-          Encrypted Google Drive Vault
+          Google Drive Backup
         </div>
         <span
           style={{
@@ -257,9 +256,8 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
       </div>
 
       <p className="settings-desc" style={{ margin: 0 }}>
-        Stores entries, compressed photos, and voice notes inside your <strong>own hidden Google Drive folder</strong>{' '}
-        (<code>drive.appdata</code>), encrypted on-device with <strong>AES-256-GCM</strong>. Opening Google Drive
-        directly cannot read anything without your Vault Password.
+        Back up your entries, photos, and voice notes privately to your own Google Drive. Only your backup password
+        can unlock it.
       </p>
 
       {syncState.email && (
@@ -268,7 +266,7 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
             <Cloud size={12} style={{ verticalAlign: -2, marginRight: 4 }} />
             {syncState.email}
           </span>
-          <span>Vault size: {formatBytes(syncState.remoteBytes)}</span>
+          <span>Backup size: {formatBytes(syncState.remoteBytes)}</span>
           {syncState.lastSyncedAt && (
             <span>Last sync: {new Date(syncState.lastSyncedAt).toLocaleString()}</span>
           )}
@@ -288,8 +286,8 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
             Save your one-time Recovery Key now!
           </div>
           <p className="settings-desc" style={{ margin: 0 }}>
-            Neither Velvet Journal nor Google can reset a forgotten Vault Password. This key is the{' '}
-            <strong>only</strong> way to unlock your Drive backup if you forget your password.
+            No one can reset a forgotten backup password. Save this key somewhere safe (outside the app) — it is the{' '}
+            <strong>only</strong> way to unlock your backup if you forget your password.
           </p>
           <code
             style={{
@@ -357,8 +355,7 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
             </button>
           </div>
           <div className="settings-desc" style={{ fontSize: 11.5, lineHeight: 1.5 }}>
-            Powered by <strong>Firebase Google Sign-In</strong>. Google Drive access tokens expire after ~1 hour, so
-            click <strong>Reconnect</strong> whenever prompted.
+            Sign in with Google to turn on backup. For security, you may be asked to reconnect once an hour.
           </div>
         </div>
       )}
@@ -367,15 +364,15 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
       {syncState.phase === 'needs_setup' && !recoveryKeyShown && (
         <form onSubmit={(e) => void handleSetupVault(e)} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontSize: 12, color: 'var(--text-primary)', fontWeight: 600 }}>
-            Create your Vault Encryption Password (min. 8 characters)
+            Create a backup password (8+ characters)
           </div>
           <p className="settings-desc" style={{ margin: 0 }}>
-            Keep this separate from your 4-digit quick PIN. Strong passphrases prevent offline brute-force attacks.
+            Use a strong password separate from your 4-digit PIN.
           </p>
           <input
             type="password"
             className="pd-input"
-            placeholder="Strong Vault Password"
+            placeholder="Backup password"
             autoComplete="new-password"
             value={setupPw}
             onChange={(e) => setSetupPw(e.target.value)}
@@ -383,14 +380,14 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
           <input
             type="password"
             className="pd-input"
-            placeholder="Confirm Vault Password"
+            placeholder="Confirm backup password"
             autoComplete="new-password"
             value={setupConfirm}
             onChange={(e) => setSetupConfirm(e.target.value)}
           />
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>
-              <KeyRound size={13} /> Enable Encrypted Vault
+              <KeyRound size={13} /> Turn on backup
             </button>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleDisconnect()}>
               Disconnect
@@ -405,7 +402,7 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
           <input
             type={useRecovery ? 'text' : 'password'}
             className="pd-input"
-            placeholder={useRecovery ? 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX' : 'Enter Vault Password'}
+            placeholder={useRecovery ? 'XXXX-XXXX-XXXX-XXXX-XXXX-XXXX' : 'Enter backup password'}
             autoComplete="off"
             value={unlockInput}
             onChange={(e) => setUnlockInput(e.target.value)}
@@ -449,7 +446,7 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
               disabled={busy || syncState.phase === 'syncing'}
               onClick={() => void handleSync(true)}
             >
-              Migrate all data to Drive
+              Back up all entries
             </button>
             <button
               type="button"
@@ -457,10 +454,10 @@ export const DriveVaultCard: React.FC<DriveVaultCardProps> = ({
               disabled={busy}
               onClick={() => setShowChangePw((v) => !v)}
             >
-              Change Vault Password
+              Change password
             </button>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => lockDriveVault()}>
-              <Lock size={13} /> Lock vault
+              <Lock size={13} /> Lock
             </button>
             <button type="button" className="btn btn-sm btn-danger" disabled={busy} onClick={() => void handleDisconnect()}>
               Disconnect

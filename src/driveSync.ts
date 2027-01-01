@@ -254,8 +254,8 @@ async function ensureAccessToken(forceRefresh = false): Promise<string> {
   }
   const fbUser = getCurrentFirebaseUser();
   const reconnectMsg = fbUser?.email
-    ? `Your 1-hour Google Drive session for ${fbUser.email} expired — click Reconnect Google Drive to continue syncing.`
-    : 'Click Connect Google Drive to connect your Drive via Firebase.';
+    ? `Your Google Drive session for ${fbUser.email} expired — click Reconnect Google Drive to continue.`
+    : 'Click Connect Google Drive to turn on backup.';
   emitState({ phase: 'reconnect_required', email: fbUser?.email || driveEmail, message: reconnectMsg });
   throw new DriveError(reconnectMsg, 401, 'reconnect_required');
 }
@@ -431,7 +431,7 @@ export async function refreshDriveStatus(): Promise<DriveSyncState> {
         phase: 'needs_setup',
         email: activeEmail,
         lastSyncedAt: meta.lastSyncedAt,
-        message: 'Set a strong Vault Password to enable zero-knowledge encryption on Google Drive.',
+        message: 'Create a backup password to protect your Google Drive backup.',
       });
       return currentState;
     }
@@ -443,7 +443,7 @@ export async function refreshDriveStatus(): Promise<DriveSyncState> {
       phase: 'vault_locked',
       email: activeEmail,
       lastSyncedAt: meta.lastSyncedAt,
-      message: 'Enter your Vault Password (or Recovery Key) to unlock encrypted Google Drive sync.',
+      message: 'Enter your backup password (or Recovery Key) to unlock sync.',
     });
     return currentState;
   } catch (err) {
@@ -474,7 +474,7 @@ export async function setupDriveVault(password: string): Promise<{ recoveryKey: 
   emitState({
     phase: 'idle',
     email: driveEmail,
-    message: 'Encrypted Google Drive vault ready. Save your Recovery Key safely!',
+    message: 'Google Drive backup is ready. Save your Recovery Key somewhere safe!',
   });
   return { recoveryKey };
 }
@@ -491,7 +491,7 @@ export async function unlockDriveVault(secret: string, useRecoveryKey = false): 
     : await unlockVaultWithPassword(cachedHeader, secret);
   masterKey = unlocked.masterKey;
   rawMasterKey = unlocked.rawMasterKey;
-  emitState({ phase: 'idle', email: driveEmail, message: 'Encrypted Drive vault unlocked.' });
+  emitState({ phase: 'idle', email: driveEmail, message: 'Google Drive backup unlocked.' });
 }
 
 export async function changeDriveVaultPassword(newPassword: string): Promise<void> {
@@ -623,7 +623,7 @@ export async function syncDriveNow(opts?: { includeAllMedia?: boolean }): Promis
     const key = masterKey;
     if (!key) throw new Error('Vault locked.');
 
-    emitState({ phase: 'syncing', message: 'Syncing encrypted vault with Google Drive…' });
+    emitState({ phase: 'syncing', message: 'Backing up to Google Drive…' });
     const summary: SyncSummary = {
       uploadedShards: 0,
       downloadedShards: 0,

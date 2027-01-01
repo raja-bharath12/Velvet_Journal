@@ -1115,10 +1115,10 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
           {section === 'data' && (
             <>
               <h2>Data</h2>
-              <p className="settings-desc">
+              <p className="settings-desc" style={{ paddingRight: 32 }}>
                 {isOfflineMode()
-                  ? 'Running in Standalone Offline Mode on this device. All entries, tags, and voice notes stay privately stored locally.'
-                  : 'Your entries are saved locally in SQLite, and you can optionally sync them end-to-end encrypted inside your own Google Drive.'}
+                  ? 'Your entries, tags, and voice notes are saved privately on this device.'
+                  : 'Your entries are saved on this device. Connect Google Drive to keep a private backup locked with your password.'}
               </p>
 
               <DriveVaultCard

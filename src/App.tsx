@@ -2,7 +2,13 @@ import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react
 import { Calendar, Globe, Lock, Menu, Plus, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react';
 import { api, isOfflineMode, setOnLockedHandler } from './api';
 import { signOutFirebase } from './firebase';
-import { getLastReminderDate, sendDiaryNotification, setLastReminderDate } from './notifications';
+import {
+  getLastReminderDate,
+  isCapacitorAndroidNotifications,
+  sendDiaryNotification,
+  setLastReminderDate,
+  syncDailyReminderSchedule,
+} from './notifications';
 import {
   getAutoBiometricEnabled,
   getNativeBiometricEnabled,
@@ -253,20 +259,40 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  // Daily reminder check (PWA ServiceWorker notification + localStorage dedupe + skips if already written today)
+  // Daily reminder scheduling:
+  // - Native Android: syncs real AlarmManager alarm + today's written flag so notifications fire even when closed.
+  // - Web / PWA / Desktop: polls with a 5-minute grace window so throttled tabs don't miss the reminder minute.
   useEffect(() => {
-    if (!user || !settings?.dailyReminder || !settings.reminderTime) return;
+    if (!user || !settings) return;
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const dayKey = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const wroteToday = allEntriesForCal.some((en) => en.entryDate.slice(0, 10) === dayKey);
+
+    if (isCapacitorAndroidNotifications()) {
+      void syncDailyReminderSchedule({
+        enabled: Boolean(settings.dailyReminder && settings.reminderTime),
+        time: settings.reminderTime || '21:00',
+        wroteTodayDate: wroteToday ? dayKey : '',
+      });
+      return;
+    }
+
+    if (!settings.dailyReminder || !settings.reminderTime) return;
+    const [targetH, targetM] = settings.reminderTime.split(':').map((v) => Number(v));
+    if (!Number.isFinite(targetH) || !Number.isFinite(targetM)) return;
+    const targetMinutes = targetH * 60 + targetM;
+
     const check = () => {
-      const d = new Date();
-      const pad = (n: number) => String(n).padStart(2, '0');
-      const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-      const dayKey = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-      if (hhmm !== settings.reminderTime) return;
-      if (lastReminderDayRef.current === dayKey || getLastReminderDate() === dayKey) return;
-      lastReminderDayRef.current = dayKey;
-      setLastReminderDate(dayKey);
-      const wroteToday = allEntriesForCal.some((en) => en.entryDate.slice(0, 10) === dayKey);
-      if (wroteToday) return;
+      const now = new Date();
+      const nowDayKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+      if (nowMinutes < targetMinutes || nowMinutes - targetMinutes > 5) return;
+      if (lastReminderDayRef.current === nowDayKey || getLastReminderDate() === nowDayKey) return;
+      lastReminderDayRef.current = nowDayKey;
+      setLastReminderDate(nowDayKey);
+      const alreadyWrote = allEntriesForCal.some((en) => en.entryDate.slice(0, 10) === nowDayKey);
+      if (alreadyWrote) return;
       notify('Time for your daily reflection!');
       void sendDiaryNotification(APP_NAME, 'Take a quiet minute to capture today in your diary.');
     };
@@ -333,6 +359,7 @@ export const App: React.FC = () => {
   });
   const lastActivityRef = useRef<number>(Date.now());
   const hiddenTimerRef = useRef<number | null>(null);
+  const hiddenAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     const onChange = (e: Event) => {
@@ -410,14 +437,22 @@ export const App: React.FC = () => {
 
     const onVisibility = () => {
       if (document.hidden) {
+        hiddenAtRef.current = Date.now();
         if (hiddenTimerRef.current) window.clearTimeout(hiddenTimerRef.current);
         hiddenTimerRef.current = window.setTimeout(() => {
           void handleLockNow('background');
         }, 10000);
       } else {
+        const hiddenAt = hiddenAtRef.current;
+        hiddenAtRef.current = null;
         if (hiddenTimerRef.current) {
           window.clearTimeout(hiddenTimerRef.current);
           hiddenTimerRef.current = null;
+        }
+        // Immediately lock on resume if Android paused WebView timers for >= 10s
+        if (hiddenAt !== null && Date.now() - hiddenAt >= 10000) {
+          void handleLockNow('background');
+          return;
         }
         bump();
       }

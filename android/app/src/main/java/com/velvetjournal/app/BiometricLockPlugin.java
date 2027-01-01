@@ -44,9 +44,16 @@ public class BiometricLockPlugin extends Plugin {
             return;
         }
 
-        String title = call.getString("title", "Unlock Velvet Journal");
-        String subtitle = call.getString("subtitle", "Use your fingerprint or face");
-        String negativeButton = call.getString("negativeButtonText", "Use PIN");
+        String rawTitle = call.getString("title", "Unlock Velvet Journal");
+        String rawSubtitle = call.getString("subtitle", "Use your fingerprint or face");
+        String rawNegative = call.getString("negativeButtonText", "Use PIN");
+
+        final String title = (rawTitle == null || rawTitle.trim().isEmpty())
+            ? "Unlock Velvet Journal" : rawTitle.trim();
+        final String subtitle = (rawSubtitle == null || rawSubtitle.trim().isEmpty())
+            ? "Use your fingerprint or face" : rawSubtitle.trim();
+        final String negativeButton = (rawNegative == null || rawNegative.trim().isEmpty())
+            ? "Use PIN" : rawNegative.trim();
 
         activity.runOnUiThread(() -> {
             Executor executor = ContextCompat.getMainExecutor(getContext());

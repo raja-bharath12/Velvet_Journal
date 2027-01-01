@@ -70,15 +70,17 @@ async function ensureHydrated(): Promise<void> {
       const fromIdb = await idbGet(STORE_KEY);
       if (fromIdb) {
         memoryDb = fromIdb;
+        try { localStorage.removeItem(STORE_KEY); } catch { /* ignore */ }
         return;
       }
-      // Migrate legacy localStorage data into IndexedDB seamlessly
+      // Migrate legacy localStorage data into IndexedDB seamlessly, then clear plaintext mirror
       try {
         const raw = localStorage.getItem(STORE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as OfflineDB;
           memoryDb = parsed;
           await idbSet(STORE_KEY, parsed);
+          localStorage.removeItem(STORE_KEY);
           return;
         }
       } catch {
@@ -97,6 +99,8 @@ const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 interface OfflineDB {
   user: User;
   pinHash: string | null;
+  pinFailedAttempts?: number;
+  pinLockedUntil?: number;
   settings: Settings;
   tags: Tag[];
   entries: Array<Omit<Entry, 'tags'> & { tagIds: string[] }>;
@@ -228,11 +232,10 @@ function save(db: OfflineDB) {
   memoryDb = db;
   void idbSet(STORE_KEY, db);
   try {
-    // Best-effort lightweight mirror for quick inspection; skips silently when >5MB
-    const serialized = JSON.stringify(db);
-    if (serialized.length < 3_500_000) localStorage.setItem(STORE_KEY, serialized);
+    // Do not mirror private diary data into plaintext localStorage
+    localStorage.removeItem(STORE_KEY);
   } catch {
-    // IndexedDB holds the full large dataset safely!
+    // ignore storage errors
   }
 }
 
@@ -243,12 +246,109 @@ function hydrate(db: OfflineDB, raw: OfflineDB['entries'][number]): Entry {
   };
 }
 
-async function sha256(str: string): Promise<string> {
-  if (crypto?.subtle) {
-    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`vj:${str}`));
-    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+const PIN_PBKDF2_ITERATIONS = 120_000;
+const PIN_MAX_ATTEMPTS = 5;
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function fromHex(hex: string): Uint8Array<ArrayBuffer> {
+  const buffer = new ArrayBuffer(hex.length / 2);
+  const out = new Uint8Array(buffer);
+  for (let i = 0; i < hex.length; i += 2) {
+    out[i / 2] = parseInt(hex.slice(i, i + 2), 16);
   }
-  return `fb:${str}`;
+  return out;
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function derivePbkdf2(pin: string, salt: Uint8Array<ArrayBuffer>, iterations: number): Promise<string> {
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(pin),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    keyMaterial,
+    256
+  );
+  return toHex(new Uint8Array(bits));
+}
+
+async function hashPin(pin: string): Promise<string> {
+  if (!crypto?.subtle) {
+    throw new Error('Secure cryptography is unavailable on this device.');
+  }
+  const saltBuf = new ArrayBuffer(16);
+  const salt = new Uint8Array(saltBuf);
+  crypto.getRandomValues(salt);
+  const hashHex = await derivePbkdf2(pin, salt, PIN_PBKDF2_ITERATIONS);
+  return `pbkdf2$${PIN_PBKDF2_ITERATIONS}$${toHex(salt)}$${hashHex}`;
+}
+
+async function legacySha256(str: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`vj:${str}`));
+  return toHex(new Uint8Array(buf));
+}
+
+async function checkPinWithLockout(db: OfflineDB, pin: string): Promise<void> {
+  if (!db.pinHash) return;
+  const now = Date.now();
+  if (db.pinLockedUntil && db.pinLockedUntil > now) {
+    const secs = Math.max(1, Math.ceil((db.pinLockedUntil - now) / 1000));
+    throw new Error(`Too many incorrect PIN attempts. Try again in ${secs}s.`);
+  }
+
+  let ok = false;
+  let needsUpgrade = false;
+  if (db.pinHash.startsWith('pbkdf2$')) {
+    const parts = db.pinHash.split('$');
+    if (parts.length === 4) {
+      const iterations = Number(parts[1]);
+      const salt = fromHex(parts[2]);
+      const expected = parts[3];
+      if (Number.isFinite(iterations) && iterations > 0 && salt.length > 0 && crypto?.subtle) {
+        const actual = await derivePbkdf2(pin, salt, iterations);
+        ok = timingSafeEqualHex(actual, expected);
+      }
+    }
+  } else if (crypto?.subtle) {
+    const actualLegacy = await legacySha256(pin);
+    ok = timingSafeEqualHex(actualLegacy, db.pinHash);
+    if (ok) needsUpgrade = true;
+  }
+
+  if (!ok) {
+    const attempts = (db.pinFailedAttempts || 0) + 1;
+    db.pinFailedAttempts = attempts;
+    if (attempts >= PIN_MAX_ATTEMPTS) {
+      const tier = Math.floor((attempts - PIN_MAX_ATTEMPTS) / PIN_MAX_ATTEMPTS);
+      const cooldownMs = Math.min(5 * 60_000, 30_000 * Math.pow(2, tier));
+      db.pinLockedUntil = now + cooldownMs;
+      save(db);
+      throw new Error(`Too many incorrect PIN attempts. Try again in ${Math.ceil(cooldownMs / 1000)}s.`);
+    }
+    save(db);
+    throw new Error('Incorrect PIN code.');
+  }
+
+  db.pinFailedAttempts = 0;
+  db.pinLockedUntil = 0;
+  if (needsUpgrade) {
+    db.pinHash = await hashPin(pin);
+  }
 }
 
 function fileToDataUrl(file: File): Promise<string> {
@@ -330,7 +430,9 @@ export const offlineApi = {
   revokeSession: async () => ({ ok: true, activeSessions: 1, signedOutCurrent: false }),
   setPin: async (pin: string) => {
     const db = load();
-    db.pinHash = await sha256(pin);
+    db.pinHash = await hashPin(pin);
+    db.pinFailedAttempts = 0;
+    db.pinLockedUntil = 0;
     db.user.pinEnabled = true;
     db.user.isLocked = false;
     save(db);
@@ -339,11 +441,12 @@ export const offlineApi = {
   disablePin: async (pin?: string) => {
     const db = load();
     if (db.pinHash) {
-      if (!pin || (await sha256(pin)) !== db.pinHash) {
-        throw new Error('Incorrect PIN.');
-      }
+      if (!pin) throw new Error('Incorrect PIN.');
+      await checkPinWithLockout(db, pin);
     }
     db.pinHash = null;
+    db.pinFailedAttempts = 0;
+    db.pinLockedUntil = 0;
     db.user.pinEnabled = false;
     db.user.isLocked = false;
     save(db);
@@ -351,8 +454,8 @@ export const offlineApi = {
   },
   verifyPin: async (pin: string) => {
     const db = load();
-    if (db.pinHash && (await sha256(pin)) !== db.pinHash) {
-      throw new Error('Incorrect PIN code.');
+    if (db.pinHash) {
+      await checkPinWithLockout(db, pin);
     }
     db.user.isLocked = false;
     save(db);

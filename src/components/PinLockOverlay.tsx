@@ -151,16 +151,17 @@ export const PinLockOverlay: React.FC<PinLockOverlayProps> = ({
             >
               <Fingerprint size={20} />
             </button>
-          ) : (
+          ) : onCancel ? (
             <button
               type="button"
               className="pin-key"
               style={{ fontSize: 13 }}
-              onClick={onCancel || (() => {})}
-              disabled={!onCancel}
+              onClick={onCancel}
             >
-              {onCancel ? 'Cancel' : ''}
+              Cancel
             </button>
+          ) : (
+            <div aria-hidden="true" />
           )}
           <button type="button" className="pin-key" onClick={() => pushDigit('0')} disabled={busy}>
             0

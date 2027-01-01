@@ -27,8 +27,13 @@ import { api, isOfflineMode } from '../api';
 import { signInWithGoogle } from '../firebase';
 import {
   getNotificationPermission,
+  getReminderStatus,
+  openExactAlarmSettings,
+  openNotificationSettings,
   requestNotificationPermission,
   sendDiaryNotification,
+  syncDailyReminderSchedule,
+  type ReminderNativeStatus,
 } from '../notifications';
 import {
   authenticateNativeBiometric,
@@ -199,6 +204,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   const [autoBiometric, setAutoBiometric] = useState<boolean>(() => getAutoBiometricEnabled());
   const [nativeBioEnabled, setNativeBioEnabled] = useState<boolean>(() => getNativeBiometricEnabled());
   const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() => getNotificationPermission());
+  const [reminderStatus, setReminderStatus] = useState<ReminderNativeStatus | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deletePw, setDeletePw] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -300,7 +306,10 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         .catch(() => setAuditLogs([]));
     }
     if (open && section === 'notifications') {
-      setNotifPerm(getNotificationPermission());
+      void getReminderStatus().then((st) => {
+        setReminderStatus(st);
+        setNotifPerm(st.permission);
+      });
     }
     if (open && section === 'security') {
       api
@@ -370,11 +379,32 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     if (next) {
       const perm = await requestNotificationPermission();
       setNotifPerm(perm);
+      const st = await syncDailyReminderSchedule({ enabled: true, time: settings.reminderTime || '21:00' });
+      if (st) setReminderStatus(st);
       if (perm === 'granted') {
-        onNotify(`Daily reminder active for ${settings.reminderTime}`);
+        onNotify(`Daily reminder scheduled for ${settings.reminderTime}`);
       } else if (perm === 'denied') {
-        onNotify('Notifications are blocked in your browser settings.', true);
+        onNotify(
+          isNativeAndroid
+            ? 'Notifications are blocked. Tap Open settings to enable them.'
+            : 'Notifications are blocked in your browser settings.',
+          true
+        );
       }
+    } else {
+      const st = await syncDailyReminderSchedule({ enabled: false, time: settings.reminderTime || '21:00' });
+      if (st) setReminderStatus(st);
+      onNotify('Daily reminder turned off');
+    }
+  };
+
+  const handleReminderTimeChange = async (nextTime: string) => {
+    if (!nextTime) return;
+    await onUpdateSettings({ reminderTime: nextTime });
+    if (settings.dailyReminder && isNativeAndroid) {
+      const st = await syncDailyReminderSchedule({ enabled: true, time: nextTime });
+      if (st) setReminderStatus(st);
+      onNotify(`Daily reminder updated to ${nextTime}`);
     }
   };
 
@@ -593,19 +623,25 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                   className="editor-date-input"
                   value={settings.reminderTime}
                   disabled={!settings.dailyReminder}
-                  onChange={(e) => void onUpdateSettings({ reminderTime: e.target.value })}
+                  onChange={(e) => void handleReminderTimeChange(e.target.value)}
                 />
               </div>
               <div className="setting-row">
                 <div className="setting-row-text">
-                  <span className="setting-row-title">Browser / PWA permission</span>
+                  <span className="setting-row-title">
+                    {isNativeAndroid ? 'Android notification permission' : 'Browser / PWA permission'}
+                  </span>
                   <span className="setting-row-desc">
                     {notifPerm === 'granted'
-                      ? 'Notifications allowed — reminders will fire once a day if you have not written yet.'
+                      ? isNativeAndroid
+                        ? 'Notifications allowed — reminders pop up even when the app is closed.'
+                        : 'Notifications allowed — reminders will fire once a day if you have not written yet.'
                       : notifPerm === 'denied'
-                      ? 'Notifications are blocked. Enable them in your browser or phone site settings.'
+                      ? isNativeAndroid
+                        ? 'Notifications are blocked. Enable them in Android App Settings.'
+                        : 'Notifications are blocked. Enable them in your browser or phone site settings.'
                       : notifPerm === 'unsupported'
-                      ? 'This browser does not support system notifications.'
+                      ? 'This device does not support system notifications.'
                       : 'Allow notifications so Velvet Journal can remind you daily.'}
                   </span>
                 </div>
@@ -616,10 +652,26 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     onClick={async () => {
                       const p = await requestNotificationPermission();
                       setNotifPerm(p);
+                      if (p === 'granted' && settings.dailyReminder && isNativeAndroid) {
+                        const st = await syncDailyReminderSchedule({
+                          enabled: true,
+                          time: settings.reminderTime || '21:00',
+                        });
+                        if (st) setReminderStatus(st);
+                      }
                       onNotify(p === 'granted' ? 'Notifications enabled' : 'Permission not granted', p !== 'granted');
                     }}
                   >
                     Allow
+                  </button>
+                )}
+                {notifPerm === 'denied' && isNativeAndroid && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void openNotificationSettings()}
+                  >
+                    Open settings
                   </button>
                 )}
                 {notifPerm === 'granted' && (
@@ -638,9 +690,32 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                   </button>
                 )}
               </div>
+              {isNativeAndroid && settings.dailyReminder && reminderStatus && !reminderStatus.exactAlarmAllowed && (
+                <div className="setting-row">
+                  <div className="setting-row-text">
+                    <span className="setting-row-title">Exact reminder timing</span>
+                    <span className="setting-row-desc">
+                      Allow Alarms &amp; reminders so your notification fires at the exact minute on Android 14+.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void openExactAlarmSettings()}
+                  >
+                    Allow
+                  </button>
+                </div>
+              )}
               <p className="settings-desc">
-                Keep Velvet Journal open or installed as a Windows / Android app to receive a daily reminder at{' '}
-                {settings.reminderTime}.
+                {isNativeAndroid
+                  ? settings.dailyReminder
+                    ? `Android alarm scheduled for ${settings.reminderTime} daily (skipped if you already wrote today).` +
+                      (reminderStatus?.nextTriggerAt
+                        ? ` Next: ${new Date(reminderStatus.nextTriggerAt).toLocaleString()}.`
+                        : '')
+                    : 'Turn on Daily reminder to receive a native Android notification even when the app is closed.'
+                  : `Keep Velvet Journal open or installed as a Windows / Android app to receive a daily reminder at ${settings.reminderTime}.`}
               </p>
             </>
           )}

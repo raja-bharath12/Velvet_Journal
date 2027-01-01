@@ -174,11 +174,11 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                   >
                     Next
                   </button>
-                  {historyEvents[historyIdx].url && (
+                  {historyEvents[historyIdx].url && /^https:\/\//i.test(historyEvents[historyIdx].url) && (
                     <a
                       href={historyEvents[historyIdx].url}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="btn btn-sm"
                       title="Open on Wikipedia"
                     >

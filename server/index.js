@@ -3,12 +3,13 @@ const path = require('node:path');
 const fs = require('node:fs');
 const cookieParser = require('cookie-parser');
 const config = require('./config');
-const { db, UPLOADS_DIR } = require('./db');
+const { db, UPLOADS_DIR, isPathInsideDir } = require('./db');
 const { attachSession, requireAuth, requireUnlocked } = require('./auth');
 const {
   securityHeaders,
   corsMiddleware,
   csrfOriginGuard,
+  noStoreHeaders,
   createRateLimiter,
 } = require('./security');
 
@@ -42,6 +43,8 @@ const apiLimiter = createRateLimiter({
   max: config.rateLimitMax,
   message: 'API rate limit exceeded. Please slow down.',
 });
+
+app.use('/api', noStoreHeaders);
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -94,23 +97,25 @@ app.get('/uploads/:filename', requireAuth, requireUnlocked, (req, res) => {
   }
 
   const fullPath = path.join(UPLOADS_DIR, safeName);
-  if (!fullPath.startsWith(UPLOADS_DIR) || !fs.existsSync(fullPath)) {
+  if (!isPathInsideDir(UPLOADS_DIR, fullPath) || !fs.existsSync(fullPath)) {
     return res.status(404).json({ error: 'File not found' });
   }
 
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', 'sandbox');
   res.setHeader('Cache-Control', 'private, max-age=3600');
   if (att?.mime_type) res.setHeader('Content-Type', att.mime_type);
   return res.sendFile(fullPath);
 });
 
+// Return clean 404 JSON for unknown /api/* routes (including API-only deployments)
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found' });
+});
+
 const distDir = path.join(__dirname, '..', 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
-  // Return clean 404 JSON for unknown /api/* routes instead of index.html
-  app.use('/api', (_req, res) => {
-    res.status(404).json({ error: 'API endpoint not found' });
-  });
   app.get('/{*splat}', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) return next();
     const looksLikeAsset = /\.[a-zA-Z0-9]{2,6}$/.test(req.path);

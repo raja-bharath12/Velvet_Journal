@@ -85,6 +85,9 @@ async function verifyFirebaseIdToken(idToken) {
   if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
     throw new Error('Firebase token issued-at time is invalid.');
   }
+  if (payload.auth_time !== undefined && (typeof payload.auth_time !== 'number' || payload.auth_time > nowSec + 300)) {
+    throw new Error('Firebase token auth_time is invalid.');
+  }
 
   const googleSub = payload.firebase?.identities?.['google.com']?.[0]
     ? String(payload.firebase.identities['google.com'][0])

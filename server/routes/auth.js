@@ -150,12 +150,15 @@ router.post('/auth/register', authLimiter, async (req, res) => {
   });
 });
 
+const DUMMY_PASSWORD_HASH = '0123456789abcdef0123456789abcdef:' + '0'.repeat(128);
+
 router.post('/auth/login', authLimiter, async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const user = db.prepare(`SELECT * FROM users WHERE email = ?`).get(email);
-  const valid = user ? await verifySecretAsync(password, user.password_hash) : false;
-  if (!user || !valid) {
+  // Always run scrypt even when account doesn't exist to mitigate timing user enumeration
+  const valid = await verifySecretAsync(password, user?.password_hash || DUMMY_PASSWORD_HASH);
+  if (!user || !user.password_hash || !valid) {
     if (user) logAudit(user.id, 'LOGIN_FAIL', 'Invalid password attempt', req);
     return res.status(401).json({ error: 'Invalid email or password.' });
   }

@@ -9,6 +9,7 @@ export interface User {
   googleLinked: boolean;
   googleEmail: string | null;
   googlePicture?: string | null;
+  role?: 'user' | 'admin';
   pinEnabled: boolean;
   dayLockEnabled?: boolean;
   pastEditLockEnabled?: boolean;

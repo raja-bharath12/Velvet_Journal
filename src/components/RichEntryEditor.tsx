@@ -37,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api';
+import { sanitizeEntryHtml } from '../sanitizeHtml';
 import { EDITOR_TEXT_COLORS, getFontStack, MOOD_META, t } from '../constants';
 import type { Entry, Settings, Tag } from '../types';
 import { MoodIcon } from './MoodIcon';
@@ -178,7 +179,8 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     setColorOpen(false);
     setMoreOpen(false);
     if (editorRef.current) {
-      editorRef.current.innerHTML = entry.bodyHtml && entry.bodyHtml.trim() ? entry.bodyHtml : plainToHtml(entry.body);
+      const rawHtml = entry.bodyHtml && entry.bodyHtml.trim() ? entry.bodyHtml : plainToHtml(entry.body);
+      editorRef.current.innerHTML = sanitizeEntryHtml(rawHtml);
     }
     syncCounts();
   }, [entry.id]);

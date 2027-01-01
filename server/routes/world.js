@@ -1,7 +1,7 @@
 const express = require('express');
 const fs = require('node:fs');
 const path = require('node:path');
-const { db, UPLOADS_DIR, getUserStorageBytes, removeUploadedFile, logAudit } = require('../db');
+const { db, UPLOADS_DIR, getUserStorageBytes, isPathInsideDir, removeUploadedFile, logAudit } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
 
 const router = express.Router();
@@ -63,7 +63,7 @@ function mapWmo(code) {
 }
 
 router.get('/world/geocode', async (req, res) => {
-  const q = String(req.query.q || '').trim();
+  const q = String(req.query.q || '').trim().slice(0, 100);
   if (q.length < 2) return res.json({ results: [] });
   try {
     const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`;
@@ -90,8 +90,16 @@ router.get('/world/weather', async (req, res) => {
   try {
     let lat = req.query.lat !== undefined ? Number(req.query.lat) : NaN;
     let lon = req.query.lon !== undefined ? Number(req.query.lon) : NaN;
-    let city = String(req.query.city || '').trim();
+    let city = String(req.query.city || '').trim().slice(0, 100);
     let country = '';
+
+    if (
+      !Number.isNaN(lat) &&
+      !Number.isNaN(lon) &&
+      (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180)
+    ) {
+      return res.status(400).json({ error: 'Invalid latitude or longitude range.' });
+    }
 
     if (Number.isNaN(lat) || Number.isNaN(lon)) {
       if (!city) {
@@ -191,7 +199,7 @@ router.get('/world/storage', (req, res) => {
   if (req.user.avatar_url && req.user.avatar_url.startsWith('/uploads/')) {
     const safeAvatar = path.basename(req.user.avatar_url.replace('/uploads/', ''));
     const full = path.join(UPLOADS_DIR, safeAvatar);
-    if (full.startsWith(UPLOADS_DIR) && fs.existsSync(full)) {
+    if (isPathInsideDir(UPLOADS_DIR, full) && fs.existsSync(full)) {
       try {
         avatarBytes = fs.statSync(full).size;
       } catch {

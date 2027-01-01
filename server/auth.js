@@ -178,6 +178,21 @@ function requireAuth(req, res, next) {
   return next();
 }
 
+// Role-based access control gate for privileged/admin endpoints
+function requireRole(...allowedRoles) {
+  const allowed = new Set(allowedRoles);
+  return (req, res, next) => {
+    if (!req.user || !req.session) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const role = req.user.role === 'admin' ? 'admin' : 'user';
+    if (!allowed.has(role)) {
+      return res.status(403).json({ error: 'Insufficient permissions.' });
+    }
+    return next();
+  };
+}
+
 // Strict server-side authorization gate: rejects data access while PIN-locked!
 function requireUnlocked(req, res, next) {
   if (!req.user || !req.session) {
@@ -215,6 +230,7 @@ module.exports = {
   cookieOpts,
   attachSession,
   requireAuth,
+  requireRole,
   requireUnlocked,
   ensureAutoSession,
 };

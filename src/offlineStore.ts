@@ -3,6 +3,7 @@
  * Activates automatically inside Android APK (Capacitor WebView) or when no backend server is reachable.
  * Keeps 100% of features (entries, rich HTML, voice notes, images, tags, stats, PIN lock) working offline!
  */
+import { sanitizeEntryHtml } from './sanitizeHtml';
 import type { Attachment, Entry, Idea, SessionInfo, Settings, StatsResponse, Tag, User } from './types';
 
 const STORE_KEY = 'velvet_journal_offline_db_v1';
@@ -426,7 +427,9 @@ export const offlineApi = {
     const db = load();
     const now = new Date();
     const iso = payload.entryDate ? (payload.entryDate.length === 10 ? `${payload.entryDate}T${localIso(now).slice(11)}` : payload.entryDate.slice(0, 19)) : localIso(now);
-    const rawHtml = payload.bodyHtml || (payload.body ? `<div>${payload.body}</div>` : '');
+    const rawHtml = sanitizeEntryHtml(
+      payload.bodyHtml || (payload.body ? `<div>${payload.body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>` : '')
+    );
     const entry = {
       id: uid(),
       title: payload.title || '',
@@ -471,8 +474,9 @@ export const offlineApi = {
     if (!target) throw new Error('Entry not found');
     if (payload.title !== undefined) target.title = payload.title;
     if (payload.bodyHtml !== undefined) {
-      target.bodyHtml = payload.bodyHtml;
-      target.body = payload.body ?? stripHtml(payload.bodyHtml);
+      const cleanHtml = sanitizeEntryHtml(payload.bodyHtml);
+      target.bodyHtml = cleanHtml;
+      target.body = payload.body ?? stripHtml(cleanHtml);
     } else if (payload.body !== undefined) {
       target.body = payload.body;
       target.bodyHtml = payload.body
@@ -742,9 +746,9 @@ export const offlineApi = {
       }
       const rawHtml =
         typeof e.bodyHtml === 'string' && e.bodyHtml.trim()
-          ? e.bodyHtml.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+          ? sanitizeEntryHtml(e.bodyHtml)
           : fmt === 'journey'
-          ? String(e.text || '').replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+          ? sanitizeEntryHtml(String(e.text || ''))
           : '';
       const plain = fmt === 'journey' ? stripHtml(rawHtml || body) : body;
       const tagIds: string[] = [];
@@ -769,7 +773,12 @@ export const offlineApi = {
         id: uid(),
         title,
         body: plain,
-        bodyHtml: rawHtml || plain.split('\n').map((l) => (l ? `<div>${l}</div>` : '<div><br></div>')).join(''),
+        bodyHtml:
+          rawHtml ||
+          plain
+            .split('\n')
+            .map((l) => (l ? `<div>${l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>` : '<div><br></div>'))
+            .join(''),
         mood,
         entryDate: isoDate,
         isPinned: Boolean(e.isPinned),

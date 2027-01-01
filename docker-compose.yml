@@ -10,6 +10,8 @@ services:
       HOST: 0.0.0.0
       PORT: 3456
       TRUST_PROXY: "true"
+      COOKIE_SECURE: "true"
+      ALLOW_GUEST_MODE: "false"
       DIARY_DATA_DIR: /var/lib/velvet-journal/data
       DIARY_UPLOADS_DIR: /var/lib/velvet-journal/uploads
     ports:

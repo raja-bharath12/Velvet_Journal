@@ -237,6 +237,9 @@ if (!userCols.includes('google_drive_refresh_token_enc')) {
 if (!userCols.includes('firebase_uid')) {
   db.exec(`ALTER TABLE users ADD COLUMN firebase_uid TEXT;`);
 }
+if (!userCols.includes('role')) {
+  db.exec(`ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';`);
+}
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;`);
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase_uid ON users(firebase_uid) WHERE firebase_uid IS NOT NULL;`);
 
@@ -302,22 +305,138 @@ function plainToHtml(text) {
     .join('');
 }
 
+function escapeAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function decodeEntitiesForCheck(str) {
+  return String(str || '')
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#([0-9]+);?/g, (_, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&colon;/gi, ':')
+    .replace(/&tab;/gi, '')
+    .replace(/&newline;/gi, '')
+    .replace(/&amp;/gi, '&');
+}
+
+function isSafeHref(rawHref) {
+  const decoded = decodeEntitiesForCheck(rawHref).replace(/[\u0000-\u0020\u007f]+/g, '');
+  if (!decoded || decoded === '#') return '#';
+  if (/^https?:\/\//i.test(decoded) || /^mailto:/i.test(decoded)) {
+    return decoded;
+  }
+  return '#';
+}
+
+function isSafeColor(val) {
+  const s = String(val || '').trim();
+  return /^(#[0-9a-fA-F]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(?:0|1|0?\.\d+)\s*\)|inherit|[a-zA-Z]{3,20})$/.test(s);
+}
+
+function sanitizeInlineStyle(rawStyle) {
+  const allowedProps = new Set([
+    'text-align',
+    'color',
+    'background-color',
+    'font-weight',
+    'font-style',
+    'text-decoration',
+  ]);
+  const out = [];
+  for (const part of String(rawStyle || '').split(';')) {
+    const colon = part.indexOf(':');
+    if (colon <= 0) continue;
+    const prop = part.slice(0, colon).trim().toLowerCase();
+    const val = part.slice(colon + 1).trim();
+    if (!allowedProps.has(prop) || !val) continue;
+    if (/[\\<>]|url\s*\(|expression|behavior|javascript/i.test(val)) continue;
+    if (prop === 'text-align' && !/^(left|right|center|justify|start|end)$/i.test(val)) continue;
+    if ((prop === 'color' || prop === 'background-color') && !isSafeColor(val)) continue;
+    if (prop === 'font-weight' && !/^(normal|bold|bolder|lighter|[1-9]00)$/i.test(val)) continue;
+    if (prop === 'font-style' && !/^(normal|italic|oblique)$/i.test(val)) continue;
+    if (prop === 'text-decoration' && !/^(none|underline|line-through)(?:\s+(underline|line-through))*$/i.test(val)) continue;
+    out.push(`${prop}: ${val}`);
+  }
+  return out.join('; ');
+}
+
+const ALLOWED_HTML_TAGS = new Set([
+  'div', 'p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike',
+  'font', 'span', 'h1', 'h2', 'h3', 'blockquote', 'ul', 'ol', 'li',
+  'hr', 'a', 'input',
+]);
+const STYLE_ALLOWED_TAGS = new Set([
+  'div', 'p', 'span', 'h1', 'h2', 'h3', 'blockquote', 'li',
+  'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'font',
+]);
+
 function sanitizeHtml(html) {
   if (!html) return '';
   let clean = String(html);
-  // Strip dangerous tags and content
-  clean = clean.replace(/<(script|style|iframe|object|embed|svg|math|form)[^>]*>[\s\S]*?<\/\1>/gi, '');
-  clean = clean.replace(/<(script|style|iframe|object|embed|meta|link|base|form)[^>]*\/?>/gi, '');
-  // Strip inline event handlers (quoted and unquoted)
-  clean = clean.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  // Strip dangerous URI schemes (quoted and unquoted)
-  clean = clean.replace(/\s+(href|src|action|formaction)\s*=\s*(['"])\s*(?:javascript|vbscript|data:text\/html)[^'"]*\2/gi, ' $1="#"');
-  clean = clean.replace(/\s+(href|src|action|formaction)\s*=\s*(?:javascript|vbscript|data:text\/html)[^\s>]*/gi, ' $1="#"');
-  // Restrict <input> strictly to checkboxes inside journal checklists
-  clean = clean.replace(/<input\b([^>]*)>/gi, (m, attrs) =>
-    /type\s*=\s*(['"]?)checkbox\1/i.test(attrs) ? m : ''
-  );
-  return clean;
+  // Iteratively strip dangerous container tags and their inner content (defeats nested <scr<script>ipt>)
+  const dropContainerRe = /<(script|style|iframe|object|embed|svg|math|template|noscript|textarea|title|head|form)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+  for (let i = 0; i < 6; i++) {
+    const next = clean.replace(dropContainerRe, '');
+    if (next === clean) break;
+    clean = next;
+  }
+  // Remove comments and unclosed dangerous tags
+  clean = clean.replace(/<!--[\s\S]*?-->/g, '');
+  clean = clean.replace(/<!DOCTYPE[^>]*>/gi, '');
+
+  // Strict allowlist pass over every tag token (handles slash-separated attrs like <img/src=x/onerror=...>)
+  return clean.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g, (_m, slash, rawTag, rawAttrs) => {
+    const tag = rawTag.toLowerCase();
+    if (!ALLOWED_HTML_TAGS.has(tag)) return '';
+    if (slash) {
+      if (tag === 'br' || tag === 'hr' || tag === 'input') return '';
+      return `</${tag}>`;
+    }
+    if (tag === 'br' || tag === 'hr') return `<${tag}>`;
+
+    const attrs = new Map();
+    const attrRe = /[\s/]+([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+)))?/g;
+    let match;
+    while ((match = attrRe.exec(rawAttrs || '')) !== null) {
+      const name = match[1].toLowerCase();
+      const val = match[2] ?? match[3] ?? match[4] ?? '';
+      if (!attrs.has(name)) attrs.set(name, val);
+    }
+
+    if (tag === 'input') {
+      const typeVal = String(attrs.get('type') || '').toLowerCase();
+      if (typeVal !== 'checkbox') return '';
+      return attrs.has('checked') ? '<input type="checkbox" checked>' : '<input type="checkbox">';
+    }
+
+    const outAttrs = [];
+    if (tag === 'a') {
+      const safeHref = isSafeHref(attrs.get('href') || '#');
+      outAttrs.push(`href="${escapeAttr(safeHref)}"`, 'target="_blank"', 'rel="noopener noreferrer"');
+    }
+    if (tag === 'div' && String(attrs.get('class') || '').trim() === 'vj-check-line') {
+      outAttrs.push('class="vj-check-line"');
+    }
+    if (tag === 'font' && attrs.has('color') && isSafeColor(attrs.get('color'))) {
+      outAttrs.push(`color="${escapeAttr(String(attrs.get('color')).trim())}"`);
+    }
+    if (STYLE_ALLOWED_TAGS.has(tag) && attrs.has('style')) {
+      const safeStyle = sanitizeInlineStyle(attrs.get('style'));
+      if (safeStyle) outAttrs.push(`style="${escapeAttr(safeStyle)}"`);
+    }
+
+    return outAttrs.length ? `<${tag} ${outAttrs.join(' ')}>` : `<${tag}>`;
+  });
 }
 
 function stripHtml(html) {
@@ -510,6 +629,7 @@ function safeUser(user, session = null) {
     googleLinked: Boolean(user.google_linked && (user.google_sub || user.firebase_uid)),
     googleEmail: user.google_email,
     googlePicture: user.google_picture || null,
+    role: user.role === 'admin' ? 'admin' : 'user',
     pinEnabled: Boolean(user.pin_enabled),
     dayLockEnabled: Boolean(user.day_lock_enabled && user.day_lock_hash),
     pastEditLockEnabled: Boolean(user.past_edit_lock_enabled && user.past_edit_lock_hash),
@@ -678,11 +798,16 @@ function withTransaction(fn) {
   }
 }
 
+function isPathInsideDir(baseDir, targetPath) {
+  const rel = path.relative(path.resolve(baseDir), path.resolve(targetPath));
+  return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 function removeUploadedFile(filename) {
   if (!filename) return;
   const safeName = path.basename(filename);
   const fullPath = path.join(UPLOADS_DIR, safeName);
-  if (fullPath.startsWith(UPLOADS_DIR) && fs.existsSync(fullPath)) {
+  if (isPathInsideDir(UPLOADS_DIR, fullPath) && fs.existsSync(fullPath)) {
     try {
       fs.unlinkSync(fullPath);
     } catch {
@@ -709,6 +834,7 @@ module.exports = {
   hydrateEntries,
   getUserStorageBytes,
   withTransaction,
+  isPathInsideDir,
   removeUploadedFile,
   logAudit,
 };

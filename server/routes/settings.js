@@ -53,7 +53,7 @@ router.patch('/settings', (req, res) => {
     updates.push('reminder_time = ?');
     params.push(b.reminderTime);
   }
-  if (typeof b.language === 'string' && b.language.length >= 2 && b.language.length <= 10) {
+  if (typeof b.language === 'string' && /^[a-z]{2}(?:-[A-Z]{2})?$/.test(b.language)) {
     updates.push('language = ?');
     params.push(b.language);
   }

@@ -53,7 +53,14 @@ function corsMiddleware(req, res, next) {
 function csrfOriginGuard(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
   const origin = req.headers.origin;
-  if (!origin) return next(); // Same-origin curl / Electron / non-browser client
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (!origin) {
+    // Block cross-site state-changing browser requests lacking an Origin header
+    if (secFetchSite === 'cross-site') {
+      return res.status(403).json({ error: 'Blocked cross-site request (CSRF protection).' });
+    }
+    return next(); // Same-origin curl / Electron / non-browser client
+  }
 
   const host = req.headers.host;
   const expectedHttp = host ? `http://${host}` : '';
@@ -69,10 +76,16 @@ function csrfOriginGuard(req, res, next) {
   return res.status(403).json({ error: 'Blocked cross-site request (CSRF origin check).' });
 }
 
+function noStoreHeaders(_req, res, next) {
+  res.setHeader('Cache-Control', 'no-store, private');
+  res.setHeader('Pragma', 'no-cache');
+  return next();
+}
+
 // ---------------------------------------------------------------------------
 // Sliding-Window Rate Limiter & Brute-Force Lockout
 // ---------------------------------------------------------------------------
-function createRateLimiter({ windowMs, max, keyFn, message = 'Too many requests. Please try again later.' }) {
+function createRateLimiter({ windowMs, max, maxBuckets = 10000, keyFn, message = 'Too many requests. Please try again later.' }) {
   const buckets = new Map();
   const cleanup = setInterval(() => {
     const now = Date.now();
@@ -87,6 +100,10 @@ function createRateLimiter({ windowMs, max, keyFn, message = 'Too many requests.
     const now = Date.now();
     let entry = buckets.get(key);
     if (!entry || entry.resetAt <= now) {
+      if (!entry && buckets.size >= maxBuckets) {
+        const oldestKey = buckets.keys().next().value;
+        if (oldestKey !== undefined) buckets.delete(oldestKey);
+      }
       entry = { count: 0, resetAt: now + windowMs };
       buckets.set(key, entry);
     }
@@ -205,6 +222,7 @@ module.exports = {
   securityHeaders,
   corsMiddleware,
   csrfOriginGuard,
+  noStoreHeaders,
   createRateLimiter,
   checkPinLockout,
   recordPinFailure,

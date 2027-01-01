@@ -12,6 +12,7 @@ const {
   hydrateEntries,
   getUserStorageBytes,
   withTransaction,
+  isPathInsideDir,
   removeUploadedFile,
   formatLocalIsoOffset,
   plainToHtml,
@@ -20,6 +21,7 @@ const {
   logAudit,
 } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
+const { hasValidMagicBytes } = require('../security');
 const { getLockedDateSet, getUnlockedDateSet, entryDateKey } = require('../dayLock');
 
 const router = express.Router();
@@ -142,7 +144,7 @@ router.get('/export/zip', async (req, res) => {
       for (const a of e.attachments) {
         const safeName = path.basename(a.filename);
         const full = path.join(UPLOADS_DIR, safeName);
-        if (full.startsWith(UPLOADS_DIR) && fs.existsSync(full)) {
+        if (isPathInsideDir(UPLOADS_DIR, full) && fs.existsSync(full)) {
           // Stream file directly instead of buffering every attachment with readFileSync
           mediaFolder.file(safeName, fs.createReadStream(full));
         }
@@ -283,7 +285,10 @@ router.post('/import/zip', memUpload.single('file'), async (req, res) => {
       return res.status(400).json({ error: 'ZIP does not contain backup.json or entries.json.' });
     }
 
-    // Extract media asynchronously FIRST (zip-bomb guard + quota), then run SQLite inserts in a single atomic transaction
+    if (rawEntries.length > 10000) {
+      return res.status(400).json({ error: 'Too many entries in backup (max 10,000).' });
+    }
+    // Extract media asynchronously FIRST (zip-bomb guard + magic-byte check + quota), then run SQLite inserts in a single atomic transaction
     const MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;
     const maxUserBytes = config.maxUserStorageMb * 1024 * 1024;
     let totalExtracted = 0;
@@ -296,6 +301,8 @@ router.post('/import/zip', memUpload.single('file'), async (req, res) => {
       if (Array.isArray(e.attachments)) {
         for (const a of e.attachments) {
           const safeOld = path.basename(String(a.filename || ''));
+          const mime = String(a.mimeType || '').toLowerCase();
+          if (!/^audio\/(webm|ogg|wav|mpeg|mp4|m4a|x-m4a|aac)/i.test(mime)) continue;
           const zFile = zip.file(`media/${safeOld}`);
           if (!zFile) continue;
           const ext = path.extname(safeOld).toLowerCase();
@@ -311,13 +318,19 @@ router.post('/import/zip', memUpload.single('file'), async (req, res) => {
             continue;
           }
           const newName = `${crypto.randomUUID()}${ext}`;
-          fs.writeFileSync(path.join(UPLOADS_DIR, newName), buf);
+          const destPath = path.join(UPLOADS_DIR, newName);
+          fs.writeFileSync(destPath, buf);
+          // Validate true magic bytes so disguised non-audio files cannot enter uploads/
+          if (!hasValidMagicBytes(destPath, mime)) {
+            removeUploadedFile(newName);
+            continue;
+          }
           writtenFiles.push(newName);
           usedBytes += buf.length;
           media.push({
             newName,
             originalName: String(a.originalName || safeOld).slice(0, 160),
-            mimeType: String(a.mimeType || 'image/png'),
+            mimeType: mime,
             size: buf.length,
           });
         }
@@ -349,8 +362,8 @@ router.post('/import/zip', memUpload.single('file'), async (req, res) => {
       for (const item of preparedEntries) {
         const e = item.entry;
         const newEntryId = crypto.randomUUID();
-        const rawHtml = typeof e.bodyHtml === 'string' && e.bodyHtml.trim() ? sanitizeHtml(e.bodyHtml) : '';
-        const bodyStr = String(e.body || '') || stripHtml(rawHtml);
+        const rawHtml = typeof e.bodyHtml === 'string' && e.bodyHtml.trim() ? sanitizeHtml(e.bodyHtml.slice(0, 500_000)) : '';
+        const bodyStr = String(e.body || '').slice(0, 500_000) || stripHtml(rawHtml);
         const bodyHtml = rawHtml || plainToHtml(bodyStr);
         const w = e.weather && typeof e.weather === 'object' && !Number.isNaN(Number(e.weather.tempC)) ? e.weather : null;
         insertEntry.run(

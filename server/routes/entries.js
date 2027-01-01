@@ -56,6 +56,9 @@ const upload = multer({
   },
 });
 
+const ENTRY_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?$/;
+const MAX_BODY_CHARS = 500_000;
+
 function dateKeyFromIso(iso) {
   return String(iso || '').slice(0, 10);
 }
@@ -79,8 +82,10 @@ router.get('/entries', (req, res) => {
   else where.push('e.deleted_at IS NULL');
 
   if (search && String(search).trim()) {
-    const like = `%${String(search).trim()}%`;
-    where.push('(e.title LIKE ? OR e.body LIKE ?)');
+    const cleanSearch = String(search).trim().slice(0, 120);
+    const escaped = cleanSearch.replace(/[\\%_]/g, '\\$&');
+    const like = `%${escaped}%`;
+    where.push("(e.title LIKE ? ESCAPE '\\' OR e.body LIKE ? ESCAPE '\\')");
     params.push(like, like);
   }
 
@@ -200,8 +205,8 @@ router.post('/entries', (req, res) => {
   const now = new Date();
   const nowIso = now.toISOString();
   const title = typeof req.body?.title === 'string' ? req.body.title.slice(0, 300) : '';
-  const bodyHtmlRaw = typeof req.body?.bodyHtml === 'string' ? sanitizeHtml(req.body.bodyHtml) : '';
-  const bodyRaw = typeof req.body?.body === 'string' ? req.body.body : '';
+  const bodyHtmlRaw = typeof req.body?.bodyHtml === 'string' ? sanitizeHtml(req.body.bodyHtml.slice(0, MAX_BODY_CHARS)) : '';
+  const bodyRaw = typeof req.body?.body === 'string' ? req.body.body.slice(0, MAX_BODY_CHARS) : '';
   const bodyHtml = bodyHtmlRaw || plainToHtml(bodyRaw);
   const body = bodyRaw || stripHtml(bodyHtmlRaw);
 
@@ -211,10 +216,10 @@ router.post('/entries', (req, res) => {
       ? null
       : Math.min(5, Math.max(1, Number(rawMood)));
   const entryDate =
-    typeof req.body?.entryDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(req.body.entryDate)
+    typeof req.body?.entryDate === 'string' && ENTRY_DATE_RE.test(req.body.entryDate)
       ? req.body.entryDate.length === 10
         ? `${req.body.entryDate}T${formatLocalIsoOffset(now).slice(11)}`
-        : req.body.entryDate.slice(0, 19)
+        : req.body.entryDate.replace(' ', 'T').slice(0, 19)
       : formatLocalIsoOffset(now);
 
   const entryDk = dateKeyFromIso(entryDate);
@@ -293,7 +298,7 @@ router.patch('/entries/:id', (req, res) => {
       pastEditLocked: true,
     });
   }
-  if (typeof req.body?.entryDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(req.body.entryDate)) {
+  if (typeof req.body?.entryDate === 'string' && ENTRY_DATE_RE.test(req.body.entryDate)) {
     const targetDk = req.body.entryDate.slice(0, 10);
     if (isFutureDate(targetDk, req)) {
       return res.status(403).json({ error: 'Cannot move an entry into a future date.', futureDate: true });
@@ -311,16 +316,17 @@ router.patch('/entries/:id', (req, res) => {
     params.push(req.body.title.slice(0, 300));
   }
   if (typeof req.body?.bodyHtml === 'string') {
-    const clean = sanitizeHtml(req.body.bodyHtml);
+    const clean = sanitizeHtml(req.body.bodyHtml.slice(0, MAX_BODY_CHARS));
     fields.push('body_html = ?');
     params.push(clean);
     fields.push('body = ?');
-    params.push(typeof req.body?.body === 'string' ? req.body.body : stripHtml(clean));
+    params.push(typeof req.body?.body === 'string' ? req.body.body.slice(0, MAX_BODY_CHARS) : stripHtml(clean));
   } else if (typeof req.body?.body === 'string') {
+    const cleanBody = req.body.body.slice(0, MAX_BODY_CHARS);
     fields.push('body = ?');
-    params.push(req.body.body);
+    params.push(cleanBody);
     fields.push('body_html = ?');
-    params.push(plainToHtml(req.body.body));
+    params.push(plainToHtml(cleanBody));
   }
   if (Object.prototype.hasOwnProperty.call(req.body || {}, 'mood')) {
     const m = req.body.mood;
@@ -347,9 +353,9 @@ router.patch('/entries/:id', (req, res) => {
       );
     }
   }
-  if (typeof req.body?.entryDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(req.body.entryDate)) {
+  if (typeof req.body?.entryDate === 'string' && ENTRY_DATE_RE.test(req.body.entryDate)) {
     fields.push('entry_date = ?');
-    params.push(req.body.entryDate.slice(0, 19));
+    params.push(req.body.entryDate.replace(' ', 'T').slice(0, 19));
   }
   if (typeof req.body?.isPinned === 'boolean') {
     fields.push('is_pinned = ?');

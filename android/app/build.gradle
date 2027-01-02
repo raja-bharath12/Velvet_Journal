@@ -19,6 +19,7 @@ android {
     defaultConfig {
         applicationId "com.velvetjournal.app"
         minSdkVersion rootProject.ext.minSdkVersion
+        targetSdk rootProject.ext.targetSdkVersion
         versionCode 2
         versionName "2.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

@@ -9,20 +9,32 @@ import type { Attachment, Entry, Idea, SessionInfo, Settings, StatsResponse, Tag
 const STORE_KEY = 'velvet_journal_offline_db_v1';
 const IDB_NAME = 'velvet_journal_idb';
 const IDB_STORE = 'kv';
+const IDB_KEY_STORE = 'kv_keys';
+const DB_ENC_KEY_NAME = 'dek_v1';
 const MOOD_LABELS: Record<number, string> = { 1: 'Awful', 2: 'Low', 3: 'Okay', 4: 'Good', 5: 'Great' };
 
-// In-memory cache backed by IndexedDB (bypasses ~5MB localStorage limit on Android!)
+interface EncryptedEnvelope {
+  __enc: 1;
+  iv: Uint8Array<ArrayBuffer>;
+  ct: ArrayBuffer;
+}
+
+// In-memory cache backed by AES-256-GCM encrypted IndexedDB (bypasses ~5MB localStorage limit on Android!)
 let memoryDb: OfflineDB | null = null;
 let hydratedPromise: Promise<void> | null = null;
+let cachedCryptoKey: CryptoKey | null = null;
 
 function openIdb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
-      const req = indexedDB.open(IDB_NAME, 1);
+      const req = indexedDB.open(IDB_NAME, 2);
       req.onupgradeneeded = () => {
         if (!req.result.objectStoreNames.contains(IDB_STORE)) {
           req.result.createObjectStore(IDB_STORE);
+        }
+        if (!req.result.objectStoreNames.contains(IDB_KEY_STORE)) {
+          req.result.createObjectStore(IDB_KEY_STORE);
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -33,28 +45,101 @@ function openIdb(): Promise<IDBDatabase | null> {
   });
 }
 
-async function idbGet(key: string): Promise<OfflineDB | null> {
-  const conn = await openIdb();
-  if (!conn) return null;
-  return new Promise((resolve) => {
+async function getOrCreateDbKey(conn: IDBDatabase): Promise<CryptoKey | null> {
+  if (cachedCryptoKey) return cachedCryptoKey;
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+  const existing = await new Promise<CryptoKey | null>((resolve) => {
     try {
-      const tx = conn.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(key);
-      req.onsuccess = () => resolve((req.result as OfflineDB) || null);
+      const tx = conn.transaction(IDB_KEY_STORE, 'readonly');
+      const req = tx.objectStore(IDB_KEY_STORE).get(DB_ENC_KEY_NAME);
+      req.onsuccess = () => resolve((req.result as CryptoKey) || null);
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
     }
   });
+  if (existing) {
+    cachedCryptoKey = existing;
+    return existing;
+  }
+  try {
+    // Non-extractable 256-bit AES-GCM key persisted safely in IndexedDB's key store
+    const key = await crypto.subtle.generateKey(
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = conn.transaction(IDB_KEY_STORE, 'readwrite');
+        tx.objectStore(IDB_KEY_STORE).put(key, DB_ENC_KEY_NAME);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    cachedCryptoKey = key;
+    return key;
+  } catch {
+    return null;
+  }
+}
+
+async function idbGet(key: string): Promise<{ db: OfflineDB | null; wasPlaintext: boolean }> {
+  const conn = await openIdb();
+  if (!conn) return { db: null, wasPlaintext: false };
+  const raw = await new Promise<unknown>((resolve) => {
+    try {
+      const tx = conn.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result ?? null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  if (!raw) return { db: null, wasPlaintext: false };
+  if (typeof raw === 'object' && raw !== null && (raw as EncryptedEnvelope).__enc === 1) {
+    const env = raw as EncryptedEnvelope;
+    const cryptoKey = await getOrCreateDbKey(conn);
+    if (!cryptoKey || !crypto?.subtle) return { db: null, wasPlaintext: false };
+    try {
+      const plainBuf = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: env.iv },
+        cryptoKey,
+        env.ct
+      );
+      const parsed = JSON.parse(new TextDecoder().decode(plainBuf)) as OfflineDB;
+      return { db: parsed, wasPlaintext: false };
+    } catch {
+      return { db: null, wasPlaintext: false };
+    }
+  }
+  return { db: raw as OfflineDB, wasPlaintext: true };
 }
 
 async function idbSet(key: string, val: OfflineDB): Promise<void> {
   const conn = await openIdb();
   if (!conn) return;
+  let toStore: OfflineDB | EncryptedEnvelope = val;
+  const cryptoKey = await getOrCreateDbKey(conn);
+  if (cryptoKey && crypto?.subtle) {
+    try {
+      const ivBuf = new ArrayBuffer(12);
+      const iv = new Uint8Array(ivBuf);
+      crypto.getRandomValues(iv);
+      const encoded = new TextEncoder().encode(JSON.stringify(val));
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, encoded);
+      toStore = { __enc: 1, iv, ct };
+    } catch {
+      toStore = val;
+    }
+  }
   return new Promise((resolve) => {
     try {
       const tx = conn.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(val, key);
+      tx.objectStore(IDB_STORE).put(toStore, key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
@@ -67,13 +152,17 @@ async function ensureHydrated(): Promise<void> {
   if (memoryDb) return;
   if (!hydratedPromise) {
     hydratedPromise = (async () => {
-      const fromIdb = await idbGet(STORE_KEY);
+      const { db: fromIdb, wasPlaintext } = await idbGet(STORE_KEY);
       if (fromIdb) {
         memoryDb = fromIdb;
         try { localStorage.removeItem(STORE_KEY); } catch { /* ignore */ }
+        // Transparently upgrade any legacy plaintext IndexedDB record to AES-256-GCM
+        if (wasPlaintext) {
+          await idbSet(STORE_KEY, fromIdb);
+        }
         return;
       }
-      // Migrate legacy localStorage data into IndexedDB seamlessly, then clear plaintext mirror
+      // Migrate legacy localStorage data into encrypted IndexedDB seamlessly, then clear plaintext mirror
       try {
         const raw = localStorage.getItem(STORE_KEY);
         if (raw) {
@@ -571,8 +660,8 @@ export const offlineApi = {
   },
   setEntryLockPassword: async (newPassword: string, currentPassword = '') => {
     const db = load();
-    if (String(newPassword || '').length < 4 || String(newPassword || '').length > 64) {
-      throw new Error('Lock password must be 4–64 characters long.');
+    if (String(newPassword || '').length < 6 || String(newPassword || '').length > 64) {
+      throw new Error('Lock password must be 6–64 characters long.');
     }
     if (db.entryLockHash) {
       await checkEntryLockWithLockout(db, currentPassword);

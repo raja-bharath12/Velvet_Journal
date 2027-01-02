@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const config = require('./config');
 const { db } = require('./db');
 
@@ -218,6 +219,56 @@ function hasValidMagicBytes(filePath, mimeType) {
   }
 }
 
+// Persistent SQLite-backed login brute-force lockout per email (survives restarts & IP rotation!)
+const LOGIN_MAX_ATTEMPTS = 10;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+
+function loginKey(email) {
+  return crypto.createHash('sha256').update(String(email || '').trim().toLowerCase()).digest('hex');
+}
+
+function checkLoginLockout(email) {
+  if (!email) return null;
+  const rec = db.prepare(`SELECT fails, locked_until FROM login_attempts WHERE email_hash = ?`).get(loginKey(email));
+  if (!rec) return null;
+  const now = Date.now();
+  if (rec.locked_until && now < rec.locked_until) {
+    return Math.ceil((rec.locked_until - now) / 1000);
+  }
+  if (rec.locked_until && now >= rec.locked_until) {
+    db.prepare(`DELETE FROM login_attempts WHERE email_hash = ?`).run(loginKey(email));
+  }
+  return null;
+}
+
+function recordLoginFailure(email) {
+  if (!email) return { lockedOut: false, lockoutSec: 0 };
+  const key = loginKey(email);
+  const now = Date.now();
+  const prev = db.prepare(`SELECT fails, locked_until FROM login_attempts WHERE email_hash = ?`).get(key);
+  const fails = prev && (!prev.locked_until || now >= prev.locked_until) ? Number(prev.fails) + 1 : 1;
+  let lockedUntil = 0;
+  let lockedOut = false;
+  if (fails >= LOGIN_MAX_ATTEMPTS) {
+    lockedUntil = now + LOGIN_LOCKOUT_MS;
+    lockedOut = true;
+  }
+  db.prepare(`
+    INSERT INTO login_attempts (email_hash, fails, locked_until, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(email_hash) DO UPDATE SET
+      fails = excluded.fails,
+      locked_until = excluded.locked_until,
+      updated_at = excluded.updated_at
+  `).run(key, fails, lockedUntil, now);
+  return { fails, lockedOut, lockoutSec: Math.ceil(LOGIN_LOCKOUT_MS / 1000) };
+}
+
+function resetLoginFailures(email) {
+  if (!email) return;
+  db.prepare(`DELETE FROM login_attempts WHERE email_hash = ?`).run(loginKey(email));
+}
+
 module.exports = {
   securityHeaders,
   corsMiddleware,
@@ -227,5 +278,8 @@ module.exports = {
   checkPinLockout,
   recordPinFailure,
   resetPinFailures,
+  checkLoginLockout,
+  recordLoginFailure,
+  resetLoginFailures,
   hasValidMagicBytes,
 };

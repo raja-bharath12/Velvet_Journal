@@ -209,10 +209,8 @@ router.post('/entries', (req, res) => {
   const body = bodyRaw || stripHtml(bodyHtmlRaw);
 
   const rawMood = req.body?.mood;
-  const mood =
-    rawMood === null || rawMood === undefined || rawMood === ''
-      ? null
-      : Math.min(5, Math.max(1, Number(rawMood)));
+  const numMood = rawMood === null || rawMood === undefined || rawMood === '' ? NaN : Number(rawMood);
+  const mood = Number.isFinite(numMood) ? Math.min(5, Math.max(1, Math.round(numMood))) : null;
   const entryDate =
     typeof req.body?.entryDate === 'string' && ENTRY_DATE_RE.test(req.body.entryDate)
       ? req.body.entryDate.length === 10
@@ -470,14 +468,15 @@ router.post('/entries/:id/attachments', (req, res) => {
         continue;
       }
       const id = crypto.randomUUID();
-      insert.run(id, req.user.id, entry.id, f.filename, f.originalname, f.mimetype, f.size, nowIso);
+      const safeOriginal = String(f.originalname || f.filename).slice(0, 160);
+      insert.run(id, req.user.id, entry.id, f.filename, safeOriginal, f.mimetype, f.size, nowIso);
       usedBytes += f.size;
       created.push({
         id,
         entryId: entry.id,
         url: `/uploads/${f.filename}`,
         filename: f.filename,
-        originalName: f.originalname,
+        originalName: safeOriginal,
         mimeType: f.mimetype,
         kind: String(f.mimetype || '').startsWith('audio/') ? 'audio' : 'image',
         size: f.size,

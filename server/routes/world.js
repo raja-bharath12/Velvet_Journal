@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { db, UPLOADS_DIR, getUserStorageBytes, isPathInsideDir, removeUploadedFile, logAudit } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
+const { getLockedEntrySet, getUnlockedEntrySet, isPastEditLockedForSession } = require('../dayLock');
 
 const router = express.Router();
 router.use(requireAuth, requireUnlocked);
@@ -233,6 +234,25 @@ router.get('/world/storage', (req, res) => {
 });
 
 router.post('/world/clear-all', (req, res) => {
+  const allEntries = db.prepare(`SELECT id, entry_date FROM entries WHERE user_id = ?`).all(req.user.id);
+  const lockedSet = getLockedEntrySet(req.user.id);
+  const unlockedSet = getUnlockedEntrySet(req.session.id);
+  const hasLocked = allEntries.some((row) => lockedSet.has(row.id) && !unlockedSet.has(row.id));
+  if (hasLocked) {
+    return res.status(423).json({
+      error: 'Unlock all locked entries before clearing your diary.',
+      entryLocked: true,
+    });
+  }
+  const hasPastLocked = allEntries.some((row) =>
+    isPastEditLockedForSession(req.user, req.session, String(row.entry_date || '').slice(0, 10), req)
+  );
+  if (hasPastLocked) {
+    return res.status(423).json({
+      error: 'Unlock past-date editing before clearing your diary.',
+      pastEditLocked: true,
+    });
+  }
   const attachments = db.prepare(`SELECT filename FROM attachments WHERE user_id = ?`).all(req.user.id);
   for (const a of attachments) removeUploadedFile(a.filename);
   db.prepare(`DELETE FROM entries WHERE user_id = ?`).run(req.user.id);

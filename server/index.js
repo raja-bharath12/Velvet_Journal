@@ -146,6 +146,10 @@ app.use((err, req, res, _next) => {
   return res.status(500).send('Internal server error');
 });
 
+if (config.cookieSameSite === 'none' && !config.cookieSecure) {
+  console.warn('[SECURITY WARNING] COOKIE_SAMESITE=none requires COOKIE_SECURE=true in HTTPS browsers.');
+}
+
 app.listen(config.port, config.host, () => {
   console.log(`Velvet Journal v2.2 server running at http://${config.host}:${config.port} (env=${config.nodeEnv})`);
 });

@@ -518,6 +518,15 @@ export const App: React.FC = () => {
       if (!user || !hasAnyLock) return;
       try {
         (document.activeElement as HTMLElement | null)?.blur?.();
+        // Clear any plaintext unsaved drafts from localStorage on lock
+        try {
+          for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('vj_draft_')) localStorage.removeItem(k);
+          }
+        } catch {
+          // ignore storage cleanup errors
+        }
         const res = await api.lockAllNow(reason, false);
         setSettingsOpen(false);
         setTagModalOpen(false);
@@ -1025,6 +1034,14 @@ export const App: React.FC = () => {
               await api.logout();
             } catch {
               // ignore logout error on locked session
+            }
+            try {
+              for (let i = localStorage.length - 1; i >= 0; i--) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith('vj_draft_')) localStorage.removeItem(k);
+              }
+            } catch {
+              // ignore storage cleanup errors
             }
             setUser(null);
             setSettings(null);

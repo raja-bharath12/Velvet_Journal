@@ -49,7 +49,7 @@ router.patch('/settings', (req, res) => {
     params.push(b.themeColor);
   }
   setBool('dailyReminder', 'daily_reminder');
-  if (typeof b.reminderTime === 'string' && /^\d{2}:\d{2}$/.test(b.reminderTime)) {
+  if (typeof b.reminderTime === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(b.reminderTime)) {
     updates.push('reminder_time = ?');
     params.push(b.reminderTime);
   }

@@ -107,7 +107,7 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
     setInfo('');
 
     if (mode === 'setup') {
-      if (password.length < 4) return setError('Password must be at least 4 characters.');
+      if (password.length < 6) return setError('Password must be at least 6 characters.');
       if (password !== confirmPassword) return setError('Passwords do not match.');
       setBusy(true);
       try {
@@ -133,7 +133,7 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
 
     if (mode === 'change') {
       if (!currentPassword) return setError(`Enter your current ${label.toLowerCase()}.`);
-      if (password.length < 4) return setError('New password must be at least 4 characters.');
+      if (password.length < 6) return setError('New password must be at least 6 characters.');
       if (password !== confirmPassword) return setError('New passwords do not match.');
       setBusy(true);
       try {

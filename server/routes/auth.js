@@ -30,6 +30,9 @@ const {
   checkPinLockout,
   recordPinFailure,
   resetPinFailures,
+  checkLoginLockout,
+  recordLoginFailure,
+  resetLoginFailures,
   hasValidMagicBytes,
 } = require('../security');
 
@@ -40,6 +43,13 @@ const authLimiter = createRateLimiter({
   max: config.authRateLimitMax,
   keyFn: (req) => `auth:${req.ip}:${String(req.body?.email || '').toLowerCase().slice(0, 60)}`,
   message: 'Too many authentication attempts. Please wait 15 minutes.',
+});
+
+const authIpLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: Math.max(30, config.authRateLimitMax * 3),
+  keyFn: (req) => `auth-ip:${req.ip}`,
+  message: 'Too many authentication requests from this network. Please wait 15 minutes.',
 });
 
 const avatarStorage = multer.diskStorage({
@@ -152,16 +162,31 @@ router.post('/auth/register', authLimiter, async (req, res) => {
 
 const DUMMY_PASSWORD_HASH = '0123456789abcdef0123456789abcdef:' + '0'.repeat(128);
 
-router.post('/auth/login', authLimiter, async (req, res) => {
+router.post('/auth/login', authIpLimiter, authLimiter, async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
+  const lockedSec = checkLoginLockout(email);
+  if (lockedSec !== null) {
+    return res.status(429).json({
+      error: `Too many failed login attempts. Try again in ${Math.ceil(lockedSec / 60)} minute(s).`,
+      retryAfterSec: lockedSec,
+    });
+  }
   const user = db.prepare(`SELECT * FROM users WHERE email = ?`).get(email);
   // Always run scrypt even when account doesn't exist to mitigate timing user enumeration
   const valid = await verifySecretAsync(password, user?.password_hash || DUMMY_PASSWORD_HASH);
   if (!user || !user.password_hash || !valid) {
+    const fail = recordLoginFailure(email);
     if (user) logAudit(user.id, 'LOGIN_FAIL', 'Invalid password attempt', req);
+    if (fail.lockedOut) {
+      return res.status(429).json({
+        error: `Too many failed login attempts. Account paused for ${Math.ceil(fail.lockoutSec / 60)} minutes.`,
+        retryAfterSec: fail.lockoutSec,
+      });
+    }
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
+  resetLoginFailures(email);
   res.clearCookie('pd_signed_out', { path: '/' });
   res.clearCookie('vj_signed_out', { path: '/' });
   const session = createSession(user.id, req, res);
@@ -301,6 +326,11 @@ router.delete('/profile', requireAuth, requireUnlocked, async (req, res) => {
     if (!valid) {
       logAudit(req.user.id, 'DELETE_ACCOUNT_FAIL', 'Invalid password confirmation', req);
       return res.status(401).json({ error: 'Incorrect password.' });
+    }
+  } else if (!req.user.is_guest) {
+    const confirmText = String(req.body?.confirmDelete || '').trim().toUpperCase();
+    if (confirmText !== 'DELETE') {
+      return res.status(400).json({ error: 'Type DELETE to confirm permanent account deletion.' });
     }
   }
   const attachments = db.prepare(`SELECT filename FROM attachments WHERE user_id = ?`).all(req.user.id);

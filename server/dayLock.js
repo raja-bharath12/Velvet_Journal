@@ -61,7 +61,7 @@ function redactEntryIfLocked(entry, lockedEntrySet, unlockedEntrySet) {
 
 function validateLockPassword(pw) {
   const s = String(pw || '');
-  if (s.length < 4) return 'Lock password must be at least 4 characters long.';
+  if (s.length < 6) return 'Lock password must be at least 6 characters long.';
   if (s.length > 64) return 'Lock password must be 64 characters or fewer.';
   return null;
 }

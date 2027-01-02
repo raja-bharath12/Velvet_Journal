@@ -2,6 +2,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
+const sanitizeHtmlLib = require('sanitize-html');
 
 const config = require('./config');
 
@@ -235,6 +236,13 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_webauthn_challenges_session ON webauthn_challenges(session_id, purpose);
 
+  CREATE TABLE IF NOT EXISTS login_attempts (
+    email_hash TEXT PRIMARY KEY,
+    fails INTEGER NOT NULL DEFAULT 0,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+  );
+
   CREATE INDEX IF NOT EXISTS idx_entries_user_date ON entries(user_id, entry_date DESC);
   CREATE INDEX IF NOT EXISTS idx_entries_user_updated ON entries(user_id, updated_at DESC);
   CREATE INDEX IF NOT EXISTS idx_entries_user_deleted ON entries(user_id, deleted_at);
@@ -445,60 +453,91 @@ const STYLE_ALLOWED_TAGS = new Set([
 
 function sanitizeHtml(html) {
   if (!html) return '';
-  let clean = String(html);
-  // Iteratively strip dangerous container tags and their inner content (defeats nested <scr<script>ipt>)
-  const dropContainerRe = /<(script|style|iframe|object|embed|svg|math|template|noscript|textarea|title|head|form)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
-  for (let i = 0; i < 6; i++) {
-    const next = clean.replace(dropContainerRe, '');
-    if (next === clean) break;
-    clean = next;
-  }
-  // Remove comments and unclosed dangerous tags
-  clean = clean.replace(/<!--[\s\S]*?-->/g, '');
-  clean = clean.replace(/<!DOCTYPE[^>]*>/gi, '');
-
-  // Strict allowlist pass over every tag token (handles slash-separated attrs like <img/src=x/onerror=...>)
-  return clean.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g, (_m, slash, rawTag, rawAttrs) => {
-    const tag = rawTag.toLowerCase();
-    if (!ALLOWED_HTML_TAGS.has(tag)) return '';
-    if (slash) {
-      if (tag === 'br' || tag === 'hr' || tag === 'input') return '';
-      return `</${tag}>`;
-    }
-    if (tag === 'br' || tag === 'hr') return `<${tag}>`;
-
-    const attrs = new Map();
-    const attrRe = /[\s/]+([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`/]+)))?/g;
-    let match;
-    while ((match = attrRe.exec(rawAttrs || '')) !== null) {
-      const name = match[1].toLowerCase();
-      const val = match[2] ?? match[3] ?? match[4] ?? '';
-      if (!attrs.has(name)) attrs.set(name, val);
-    }
-
-    if (tag === 'input') {
-      const typeVal = String(attrs.get('type') || '').toLowerCase();
-      if (typeVal !== 'checkbox') return '';
-      return attrs.has('checked') ? '<input type="checkbox" checked>' : '<input type="checkbox">';
-    }
-
-    const outAttrs = [];
-    if (tag === 'a') {
-      const safeHref = isSafeHref(attrs.get('href') || '#');
-      outAttrs.push(`href="${escapeAttr(safeHref)}"`, 'target="_blank"', 'rel="noopener noreferrer"');
-    }
-    if (tag === 'div' && String(attrs.get('class') || '').trim() === 'vj-check-line') {
-      outAttrs.push('class="vj-check-line"');
-    }
-    if (tag === 'font' && attrs.has('color') && isSafeColor(attrs.get('color'))) {
-      outAttrs.push(`color="${escapeAttr(String(attrs.get('color')).trim())}"`);
-    }
-    if (STYLE_ALLOWED_TAGS.has(tag) && attrs.has('style')) {
-      const safeStyle = sanitizeInlineStyle(attrs.get('style'));
-      if (safeStyle) outAttrs.push(`style="${escapeAttr(safeStyle)}"`);
-    }
-
-    return outAttrs.length ? `<${tag} ${outAttrs.join(' ')}>` : `<${tag}>`;
+  return sanitizeHtmlLib(String(html), {
+    allowedTags: [...ALLOWED_HTML_TAGS],
+    allowedAttributes: {
+      a: ['href', 'target', 'rel'],
+      div: ['class', 'style'],
+      input: ['type', 'checked'],
+      font: ['color', 'style'],
+      p: ['style'],
+      span: ['style'],
+      h1: ['style'],
+      h2: ['style'],
+      h3: ['style'],
+      blockquote: ['style'],
+      li: ['style'],
+      b: ['style'],
+      strong: ['style'],
+      i: ['style'],
+      em: ['style'],
+      u: ['style'],
+      s: ['style'],
+      strike: ['style'],
+    },
+    allowedSchemes: ['http', 'https', 'mailto'],
+    allowProtocolRelative: false,
+    disallowedTagsMode: 'discard',
+    nonTextTags: [
+      'script', 'style', 'iframe', 'object', 'embed', 'svg', 'math',
+      'template', 'noscript', 'textarea', 'title', 'head', 'form', 'option',
+    ],
+    transformTags: {
+      a: (_tagName, attribs) => ({
+        tagName: 'a',
+        attribs: {
+          href: isSafeHref(attribs.href || '#'),
+          target: '_blank',
+          rel: 'noopener noreferrer',
+        },
+      }),
+      input: (_tagName, attribs) => {
+        if (String(attribs.type || '').toLowerCase() !== 'checkbox') {
+          return { tagName: 'span', attribs: {} };
+        }
+        const out = { type: 'checkbox' };
+        if (attribs.checked !== undefined) out.checked = '';
+        return { tagName: 'input', attribs: out };
+      },
+      div: (_tagName, attribs) => {
+        const out = {};
+        if (String(attribs.class || '').trim() === 'vj-check-line') {
+          out.class = 'vj-check-line';
+        }
+        if (attribs.style) {
+          const safeStyle = sanitizeInlineStyle(attribs.style);
+          if (safeStyle) out.style = safeStyle;
+        }
+        return { tagName: 'div', attribs: out };
+      },
+      font: (_tagName, attribs) => {
+        const out = {};
+        if (attribs.color && isSafeColor(attribs.color)) {
+          out.color = String(attribs.color).trim();
+        }
+        if (attribs.style) {
+          const safeStyle = sanitizeInlineStyle(attribs.style);
+          if (safeStyle) out.style = safeStyle;
+        }
+        return { tagName: 'font', attribs: out };
+      },
+    },
+    exclusiveFilter: (frame) => {
+      if (frame.tag === 'input' && String(frame.attribs.type || '').toLowerCase() !== 'checkbox') {
+        return true;
+      }
+      return false;
+    },
+    allowedStyles: {
+      '*': {
+        'text-align': [/^(left|right|center|justify|start|end)$/i],
+        color: [/^(#[0-9a-fA-F]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(?:0|1|0?\.\d+)\s*\)|inherit|[a-zA-Z]{3,20})$/],
+        'background-color': [/^(#[0-9a-fA-F]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*(?:0|1|0?\.\d+)\s*\)|inherit|[a-zA-Z]{3,20})$/],
+        'font-weight': [/^(normal|bold|bolder|lighter|[1-9]00)$/i],
+        'font-style': [/^(normal|italic|oblique)$/i],
+        'text-decoration': [/^(none|underline|line-through)(?:\s+(underline|line-through))*$/i],
+      },
+    },
   });
 }
 

@@ -209,9 +209,11 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     if (pending && !readOnly) {
       pendingPatchRef.current = null;
       const draftKey = `vj_draft_${pending.id}`;
-      try {
-        localStorage.setItem(draftKey, JSON.stringify({ patch: pending.patch, savedAt: Date.now() }));
-      } catch {}
+      if (!entry.isEntryLocked && !entry.isDayLocked) {
+        try {
+          localStorage.setItem(draftKey, JSON.stringify({ patch: pending.patch, savedAt: Date.now() }));
+        } catch {}
+      }
       void api
         .updateEntry(pending.id, pending.patch)
         .then((res) => {
@@ -428,9 +430,11 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     const targetId = entry.id;
     const mergedPatch = { ...(pendingPatchRef.current?.id === targetId ? pendingPatchRef.current.patch : {}), ...patch };
     pendingPatchRef.current = { id: targetId, patch: mergedPatch };
-    try {
-      localStorage.setItem(`vj_draft_${targetId}`, JSON.stringify({ patch: mergedPatch, savedAt: Date.now() }));
-    } catch {}
+    if (!entry.isEntryLocked && !entry.isDayLocked) {
+      try {
+        localStorage.setItem(`vj_draft_${targetId}`, JSON.stringify({ patch: mergedPatch, savedAt: Date.now() }));
+      } catch {}
+    }
     if (!navigator.onLine) {
       setSaveState('offline');
       return;

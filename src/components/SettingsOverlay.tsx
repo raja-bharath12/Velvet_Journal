@@ -2167,6 +2167,14 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                   onClick={async () => {
                     try {
                       await api.logout();
+                      try {
+                        for (let i = localStorage.length - 1; i >= 0; i--) {
+                          const k = localStorage.key(i);
+                          if (k && k.startsWith('vj_draft_')) localStorage.removeItem(k);
+                        }
+                      } catch {
+                        // ignore storage cleanup errors
+                      }
                       onSignedOut();
                     } catch (err) {
                       onNotify(err instanceof Error ? err.message : 'Sign out failed', true);
@@ -2216,15 +2224,43 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                       onChange={(e) => setDeletePw(e.target.value)}
                     />
                   )}
+                  {!user.hasPassword && !user.isGuest && !isOfflineMode() && (
+                    <input
+                      type="text"
+                      className="pd-input"
+                      placeholder="Type DELETE to confirm"
+                      value={deletePw}
+                      onChange={(e) => setDeletePw(e.target.value)}
+                    />
+                  )}
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       type="button"
                       className="btn btn-sm btn-danger"
-                      disabled={deleteBusy || (Boolean(user.hasPassword) && !isOfflineMode() && !deletePw)}
+                      disabled={
+                        deleteBusy ||
+                        (Boolean(user.hasPassword) && !isOfflineMode() && !deletePw) ||
+                        (!user.hasPassword &&
+                          !user.isGuest &&
+                          !isOfflineMode() &&
+                          deletePw.trim().toUpperCase() !== 'DELETE')
+                      }
                       onClick={async () => {
                         setDeleteBusy(true);
                         try {
-                          await api.deleteAccount('', deletePw);
+                          await api.deleteAccount(
+                            '',
+                            user.hasPassword ? deletePw : '',
+                            !user.hasPassword && !user.isGuest ? deletePw.trim().toUpperCase() : ''
+                          );
+                          try {
+                            for (let i = localStorage.length - 1; i >= 0; i--) {
+                              const k = localStorage.key(i);
+                              if (k && k.startsWith('vj_draft_')) localStorage.removeItem(k);
+                            }
+                          } catch {
+                            // ignore storage cleanup errors
+                          }
                           setDeleteConfirmOpen(false);
                           setDeletePw('');
                           onSignedOut();

@@ -144,12 +144,16 @@ export const api = {
 
   unlinkGoogle: () => (useOffline ? offlineApi.unlinkGoogle() : request<{ user: User }>('/api/profile/unlink-google', { method: 'POST' })),
 
-  deleteAccount: (pin?: string, currentPassword?: string) =>
+  deleteAccount: (pin?: string, currentPassword?: string, confirmDelete?: string) =>
     useOffline
       ? offlineApi.deleteAccount()
       : request<{ ok: boolean }>('/api/profile', {
           method: 'DELETE',
-          body: JSON.stringify({ pin: pin || '', currentPassword: currentPassword || '' }),
+          body: JSON.stringify({
+            pin: pin || '',
+            currentPassword: currentPassword || '',
+            confirmDelete: confirmDelete || '',
+          }),
         }),
 
   getSessions: () => (useOffline ? offlineApi.getSessions() : request<{ sessions: SessionInfo[] }>('/api/sessions')),

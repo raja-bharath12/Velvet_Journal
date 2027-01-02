@@ -22,7 +22,10 @@ const {
 } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
 const { hasValidMagicBytes } = require('../security');
-const { getLockedEntrySet, getUnlockedEntrySet } = require('../dayLock');
+const { getLockedEntrySet, getUnlockedEntrySet, isFutureDate, isPastEditLockedForSession } = require('../dayLock');
+
+const MAX_IMPORT_ENTRIES = 10_000;
+const MAX_BODY_CHARS = 500_000;
 
 const router = express.Router();
 router.use(requireAuth, requireUnlocked);
@@ -103,7 +106,7 @@ router.get('/export/json', (req, res) => {
     exportedAt: new Date().toISOString(),
     settings: getSettings(req.user.id),
     tags: getAllTags(req.user.id),
-    entries: getAllActiveEntries(req.user.id),
+    entries: getAllActiveEntries(req.user.id, req.session.id),
   };
   logAudit(req.user.id, 'DATA_EXPORTED', 'JSON backup', req);
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -167,15 +170,28 @@ router.get('/export/zip', async (req, res) => {
   }
 });
 
-function importNormalizedEntries(userId, rawTags, rawEntries) {
+function importNormalizedEntries(user, session, rawTags, rawEntries, req) {
+  if (rawEntries.length > MAX_IMPORT_ENTRIES) {
+    const err = new Error(`Too many entries in backup (max ${MAX_IMPORT_ENTRIES.toLocaleString()}).`);
+    err.status = 400;
+    throw err;
+  }
+
+  const maxBytes = config.maxUserStorageMb * 1024 * 1024;
+  let projectedTextBytes = getUserStorageBytes(user.id) + Number(
+    db.prepare(`SELECT COALESCE(SUM(length(title) + length(body) + length(body_html)), 0) AS b FROM entries WHERE user_id = ?`).get(user.id)?.b || 0
+  );
+
   return withTransaction(() => {
     const tagMap = new Map();
     let importedTags = 0;
     let importedEntries = 0;
+    let skippedFuture = 0;
+    let skippedLocked = 0;
 
     if (Array.isArray(rawTags)) {
-      for (const t of rawTags) {
-        const id = ensureTag(userId, t.name, t.color);
+      for (const t of rawTags.slice(0, 500)) {
+        const id = ensureTag(user.id, t.name, t.color);
         if (id) {
           if (t.id) tagMap.set(t.id, id);
           tagMap.set(String(t.name).toLowerCase(), id);
@@ -192,27 +208,45 @@ function importNormalizedEntries(userId, rawTags, rawEntries) {
 
     const nowIso = new Date().toISOString();
     for (const e of rawEntries) {
-      const newId = crypto.randomUUID();
-      const title = String(e.title || '').slice(0, 300);
-      const rawHtml = typeof e.bodyHtml === 'string' && e.bodyHtml.trim() ? sanitizeHtml(e.bodyHtml) : '';
-      const body = String(e.body || e.text || '') || stripHtml(rawHtml);
-      const bodyHtml = rawHtml || plainToHtml(body);
-      const moodVal = e.mood !== null && e.mood !== undefined && !Number.isNaN(Number(e.mood))
-        ? Math.min(5, Math.max(1, Math.round(Number(e.mood))))
-        : null;
-      const w = e.weather && typeof e.weather === 'object' && !Number.isNaN(Number(e.weather.tempC)) ? e.weather : null;
+      if (!e || typeof e !== 'object') continue;
       const rawDate = e.entryDate || e.entry_date || e.creationDate || e.date_journal || nowIso;
       let entryDate = formatLocalIsoOffset(new Date());
-      if (typeof rawDate === 'number') {
+      if (typeof rawDate === 'number' && Number.isFinite(rawDate)) {
         entryDate = formatLocalIsoOffset(new Date(rawDate));
       } else if (typeof rawDate === 'string' && rawDate.length >= 10) {
         const parsed = new Date(rawDate);
         entryDate = Number.isNaN(parsed.getTime()) ? rawDate.slice(0, 19) : formatLocalIsoOffset(parsed);
       }
+      const dateKey = String(entryDate).slice(0, 10);
+      if (isFutureDate(dateKey, req)) {
+        skippedFuture += 1;
+        continue;
+      }
+      if (isPastEditLockedForSession(user, session, dateKey, req)) {
+        skippedLocked += 1;
+        continue;
+      }
+
+      const newId = crypto.randomUUID();
+      const title = String(e.title || '').slice(0, 300);
+      const rawHtml = typeof e.bodyHtml === 'string' && e.bodyHtml.trim() ? sanitizeHtml(e.bodyHtml.slice(0, MAX_BODY_CHARS)) : '';
+      const body = String(e.body || e.text || '').slice(0, MAX_BODY_CHARS) || stripHtml(rawHtml);
+      const bodyHtml = rawHtml || plainToHtml(body);
+
+      projectedTextBytes += Buffer.byteLength(title, 'utf8') + Buffer.byteLength(body, 'utf8') + Buffer.byteLength(bodyHtml, 'utf8');
+      if (projectedTextBytes > maxBytes) {
+        const err = new Error(`Storage limit reached (${config.maxUserStorageMb} MB).`);
+        err.status = 413;
+        throw err;
+      }
+
+      const numMood = e.mood !== null && e.mood !== undefined && e.mood !== '' ? Number(e.mood) : NaN;
+      const moodVal = Number.isFinite(numMood) ? Math.min(5, Math.max(1, Math.round(numMood))) : null;
+      const w = e.weather && typeof e.weather === 'object' && Number.isFinite(Number(e.weather.tempC)) ? e.weather : null;
 
       insertEntry.run(
         newId,
-        userId,
+        user.id,
         title,
         body,
         bodyHtml,
@@ -229,18 +263,18 @@ function importNormalizedEntries(userId, rawTags, rawEntries) {
       );
 
       if (Array.isArray(e.tags)) {
-        for (const t of e.tags) {
+        for (const t of e.tags.slice(0, 50)) {
           const tagId =
             typeof t === 'string'
-              ? ensureTag(userId, t)
-              : tagMap.get(t.id) || ensureTag(userId, t.name, t.color);
+              ? ensureTag(user.id, t)
+              : tagMap.get(t.id) || ensureTag(user.id, t.name, t.color);
           if (tagId) linkTag.run(newId, tagId);
         }
       }
       importedEntries += 1;
     }
 
-    return { importedEntries, importedTags, lastMap: null };
+    return { importedEntries, importedTags, skippedFuture, skippedLocked, lastMap: null };
   });
 }
 
@@ -250,10 +284,10 @@ router.post('/import/json', memUpload.single('file'), (req, res) => {
     const data = JSON.parse(req.file.buffer.toString('utf8'));
     const rawEntries = Array.isArray(data) ? data : Array.isArray(data.entries) ? data.entries : [];
     const rawTags = Array.isArray(data.tags) ? data.tags : [];
-    const result = importNormalizedEntries(req.user.id, rawTags, rawEntries);
+    const result = importNormalizedEntries(req.user, req.session, rawTags, rawEntries, req);
     return res.json({ ok: true, ...result });
-  } catch {
-    return res.status(400).json({ error: 'Invalid JSON backup file.' });
+  } catch (err) {
+    return res.status(err?.status || 400).json({ error: err?.status ? err.message : 'Invalid JSON backup file.' });
   }
 });
 
@@ -358,30 +392,39 @@ router.post('/import/zip', memUpload.single('file'), async (req, res) => {
 
       for (const item of preparedEntries) {
         const e = item.entry;
+        if (!e || typeof e !== 'object') continue;
+        const entryDate = String(e.entryDate || formatLocalIsoOffset(new Date())).slice(0, 19);
+        const dateKey = entryDate.slice(0, 10);
+        if (isFutureDate(dateKey, req) || isPastEditLockedForSession(req.user, req.session, dateKey, req)) {
+          for (const m of item.media) removeUploadedFile(m.newName);
+          continue;
+        }
         const newEntryId = crypto.randomUUID();
-        const rawHtml = typeof e.bodyHtml === 'string' && e.bodyHtml.trim() ? sanitizeHtml(e.bodyHtml.slice(0, 500_000)) : '';
-        const bodyStr = String(e.body || '').slice(0, 500_000) || stripHtml(rawHtml);
+        const rawHtml = typeof e.bodyHtml === 'string' && e.bodyHtml.trim() ? sanitizeHtml(e.bodyHtml.slice(0, MAX_BODY_CHARS)) : '';
+        const bodyStr = String(e.body || '').slice(0, MAX_BODY_CHARS) || stripHtml(rawHtml);
         const bodyHtml = rawHtml || plainToHtml(bodyStr);
-        const w = e.weather && typeof e.weather === 'object' && !Number.isNaN(Number(e.weather.tempC)) ? e.weather : null;
+        const numMood = e.mood !== null && e.mood !== undefined && e.mood !== '' ? Number(e.mood) : NaN;
+        const moodVal = Number.isFinite(numMood) ? Math.min(5, Math.max(1, Math.round(numMood))) : null;
+        const w = e.weather && typeof e.weather === 'object' && Number.isFinite(Number(e.weather.tempC)) ? e.weather : null;
         insertEntry.run(
           newEntryId,
           req.user.id,
           String(e.title || '').slice(0, 300),
           bodyStr,
           bodyHtml,
-          e.mood === null || e.mood === undefined ? null : Math.min(5, Math.max(1, Number(e.mood))),
+          moodVal,
           w ? Number(w.tempC) : null,
           w ? String(w.label || '').slice(0, 60) : null,
           w ? String(w.icon || '🌡️').slice(0, 12) : null,
           w ? String(w.city || '').slice(0, 100) : null,
-          String(e.entryDate || formatLocalIsoOffset(new Date())).slice(0, 19),
+          entryDate,
           e.isPinned ? 1 : 0,
           e.isFavorite ? 1 : 0,
           e.createdAt || nowIso,
           e.updatedAt || nowIso
         );
         if (Array.isArray(e.tags)) {
-          for (const t of e.tags) {
+          for (const t of e.tags.slice(0, 50)) {
             const tid = typeof t === 'string' ? ensureTag(req.user.id, t) : tagMap.get(t.id) || ensureTag(req.user.id, t.name, t.color);
             if (tid) linkTag.run(newEntryId, tid);
           }
@@ -424,10 +467,10 @@ router.post('/import/journey', memUpload.single('file'), (req, res) => {
         tags: Array.isArray(item.tags) ? item.tags : [],
       };
     });
-    const result = importNormalizedEntries(req.user.id, [], normalized);
+    const result = importNormalizedEntries(req.user, req.session, [], normalized, req);
     return res.json({ ok: true, ...result });
-  } catch {
-    return res.status(400).json({ error: 'Invalid Journey export file.' });
+  } catch (err) {
+    return res.status(err?.status || 400).json({ error: err?.status ? err.message : 'Invalid Journey export file.' });
   }
 });
 
@@ -453,10 +496,10 @@ router.post('/import/dayone', memUpload.single('file'), (req, res) => {
         tags: Array.isArray(item.tags) ? item.tags : [],
       };
     });
-    const result = importNormalizedEntries(req.user.id, [], normalized);
+    const result = importNormalizedEntries(req.user, req.session, [], normalized, req);
     return res.json({ ok: true, ...result });
-  } catch {
-    return res.status(400).json({ error: 'Invalid Day One export file.' });
+  } catch (err) {
+    return res.status(err?.status || 400).json({ error: err?.status ? err.message : 'Invalid Day One export file.' });
   }
 });
 

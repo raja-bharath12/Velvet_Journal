@@ -3189,3 +3189,207 @@ body {
   -webkit-text-security: disc;
   text-security: disc;
 }
+
+/* Entry Forward / Backward Pagination Bar + Swipe Slide Animations */
+.entry-pager-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-header);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.entry-pager-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 0.14s, border-color 0.14s, opacity 0.14s;
+}
+
+.entry-pager-btn:hover:not(:disabled) {
+  background: var(--bg-card-hover);
+  border-color: var(--accent);
+}
+
+.entry-pager-btn:disabled {
+  opacity: 0.42;
+}
+
+.entry-pager-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.entry-pager-pos {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-inner.entry-slide-next {
+  animation: settings-slide-next 180ms ease-out;
+}
+
+.editor-inner.entry-slide-prev {
+  animation: settings-slide-prev 180ms ease-out;
+}
+
+/* Per-entry card lock toggle & Calendar lock indicator */
+.entry-card-lock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 0;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.entry-card-lock-btn:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.entry-card-lock-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.cal-lock-dot {
+  position: absolute;
+  left: -3px;
+  bottom: -3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Toolbar Delete Emphasis */
+.tb-delete-btn {
+  color: #e55353;
+}
+
+.tb-delete-btn:hover {
+  background: rgba(229, 83, 83, 0.16);
+  color: #f87171;
+}
+
+/* In-app Confirm / Cancel Modal */
+.confirm-modal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.confirm-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.confirm-modal-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.confirm-modal-icon.danger {
+  background: rgba(235, 70, 70, 0.14);
+  color: #f06060;
+}
+
+.confirm-modal-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: #f59e0b;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.confirm-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.btn-danger-solid {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.btn-danger-solid:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #b91c1c;
+}
+
+/* Actionable Toast Undo Button */
+.toast-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.toast-action-btn {
+  border: none;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.toast-action-btn:hover {
+  filter: brightness(1.12);
+}
+
+/* Make focus ring clean on keyboard-navigable entry cards */
+.entry-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

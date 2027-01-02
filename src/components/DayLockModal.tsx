@@ -3,11 +3,13 @@ import { Eye, EyeOff, Lock, Mail, Unlock, X } from 'lucide-react';
 import { api } from '../api';
 import type { User } from '../types';
 
-export type DayLockModalMode = 'setup' | 'unlock' | 'change' | 'disable-date' | 'forgot';
+export type DayLockModalMode = 'setup' | 'unlock' | 'change' | 'disable-entry' | 'disable-date' | 'forgot';
 
 interface DayLockModalProps {
-  scope?: 'day_lock' | 'past_edit';
+  scope?: 'entry_lock' | 'day_lock' | 'past_edit';
   mode: DayLockModalMode;
+  entryId?: string | null;
+  entryTitle?: string | null;
   dateKey?: string | null;
   onSwitchMode: (mode: DayLockModalMode) => void;
   onClose: () => void;
@@ -15,14 +17,17 @@ interface DayLockModalProps {
 }
 
 export const DayLockModal: React.FC<DayLockModalProps> = ({
-  scope = 'day_lock',
+  scope = 'entry_lock',
   mode,
+  entryId,
+  entryTitle,
   dateKey,
   onSwitchMode,
   onClose,
   onSuccess,
 }) => {
   const isPast = scope === 'past_edit';
+  const targetEntryLabel = entryTitle?.trim() ? `"${entryTitle.trim().slice(0, 36)}"` : 'this entry';
   const [currentPassword, setCurrentPassword] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -46,47 +51,48 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
       setConfirmPassword('');
       setResetCode('');
     };
-  }, [mode, dateKey]);
+  }, [mode, entryId, dateKey]);
 
-  const label = isPast ? 'Past-Date Edit Password' : 'Day-Lock Password';
+  const isRemoveMode = mode === 'disable-entry' || mode === 'disable-date';
+  const label = isPast ? 'Past-Date Edit Password' : 'Entry-Lock Password';
   const title =
     mode === 'setup'
       ? `Set ${label}`
       : mode === 'change'
       ? `Change ${label}`
-      : mode === 'disable-date'
+      : isRemoveMode
       ? isPast
         ? 'Turn Off Past-Date Edit Lock'
-        : `Remove Lock for ${dateKey || 'day'}`
+        : `Remove Lock from Entry`
       : mode === 'forgot'
       ? `Reset ${label} via Email`
       : isPast
       ? 'Unlock Past-Date Editing'
-      : `Unlock ${dateKey || 'Locked Day'}`;
+      : `Unlock Entry`;
 
   const desc =
     mode === 'setup'
       ? isPast
         ? 'Set a separate password (4–64 chars). Past entries stay readable, and editing past dates requires this password.'
-        : 'Use a separate password (4–64 characters) to lock individual days in your journal.'
+        : 'Use a separate password (4–64 characters) to lock individual entries in your journal without locking the whole day.'
       : mode === 'change'
       ? `Enter your current ${label.toLowerCase()} and choose a new one.`
-      : mode === 'disable-date'
+      : isRemoveMode
       ? isPast
         ? 'Confirm your past-date edit password to allow editing past dates freely again.'
-        : 'Confirm your day-lock password to permanently remove the lock from this date.'
+        : `Confirm your entry-lock password to permanently remove the lock from ${targetEntryLabel}.`
       : mode === 'forgot'
       ? 'For security, Velvet Journal never emails old passwords in plain text. We send a 6-digit one-time reset code to your account email.'
       : isPast
       ? 'Enter your past-date edit password to unlock editing of past dates for this session.'
-      : 'Enter your day-lock password to view and edit entries on this date for this session.';
+      : `Enter your entry-lock password to view and edit ${targetEntryLabel} for this session. Other entries on the same day stay unlocked.`;
 
   const handleSendResetCode = async () => {
     setError('');
     setInfo('');
     setBusy(true);
     try {
-      const res = isPast ? await api.forgotPastEditPassword() : await api.forgotDayLockPassword();
+      const res = isPast ? await api.forgotPastEditPassword() : await api.forgotEntryLockPassword();
       setCodeSentTo(res.maskedEmail);
       setInfo(`6-digit reset code sent to ${res.maskedEmail}. Check your inbox (and spam folder).`);
     } catch (err) {
@@ -109,12 +115,12 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
           const res = await api.setPastEditPassword(password);
           await onSuccess(res.user, 'Past-date edit lock enabled');
         } else {
-          const res = await api.setDayLockPassword(password);
-          if (dateKey) {
-            const locked = await api.toggleDayLock(dateKey, true);
-            await onSuccess(locked.user, `Day-lock password saved and ${dateKey} locked`);
+          const res = await api.setEntryLockPassword(password);
+          if (entryId) {
+            const locked = await api.toggleEntryLock(entryId, true);
+            await onSuccess(locked.user, 'Entry-lock password saved and entry locked');
           } else {
-            await onSuccess(res.user, 'Day-lock password saved');
+            await onSuccess(res.user, 'Entry-lock password saved');
           }
         }
       } catch (err) {
@@ -133,7 +139,7 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
       try {
         const res = isPast
           ? await api.setPastEditPassword(password, currentPassword)
-          : await api.setDayLockPassword(password, currentPassword);
+          : await api.setEntryLockPassword(password, currentPassword);
         await onSuccess(res.user, `${label} changed`);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not change lock password.');
@@ -151,8 +157,8 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
           const res = await api.unlockPastEdit(password);
           await onSuccess(res.user, 'Past-date editing unlocked for this session');
         } else {
-          const res = await api.unlockDay({ date: dateKey || undefined, password });
-          await onSuccess(res.user, `${dateKey || 'Day'} unlocked for this session`);
+          const res = await api.unlockEntry({ entryId: entryId || undefined, unlockAll: !entryId, password });
+          await onSuccess(res.user, 'Entry unlocked for this session');
         }
       } catch (err) {
         setPassword('');
@@ -163,7 +169,7 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
       return;
     }
 
-    if (mode === 'disable-date') {
+    if (isRemoveMode) {
       if (!password) return setError(`Enter your ${label.toLowerCase()}.`);
       setBusy(true);
       try {
@@ -171,9 +177,9 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
           const res = await api.disablePastEditLock(password);
           await onSuccess(res.user, 'Past-date edit lock turned off');
         } else {
-          if (!dateKey) return setError('Missing date.');
-          const res = await api.toggleDayLock(dateKey, false, password);
-          await onSuccess(res.user, `Lock removed from ${dateKey}`);
+          if (!entryId) return setError('Missing entry.');
+          const res = await api.toggleEntryLock(entryId, false, password);
+          await onSuccess(res.user, 'Lock removed from entry');
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not remove lock.');
@@ -192,7 +198,7 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
       try {
         const res = isPast
           ? await api.resetPastEditPassword(cleanCode, password)
-          : await api.resetDayLockPassword(cleanCode, password);
+          : await api.resetEntryLockPassword(cleanCode, password);
         await onSuccess(res.user, `${label} reset via email`);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not reset password.');
@@ -275,14 +281,14 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
             data-form-type="other"
             className={`pd-input ${showPw ? '' : 'secret-mask-input'}`}
             placeholder={
-              mode === 'unlock' || mode === 'disable-date'
+              mode === 'unlock' || isRemoveMode
                 ? label
                 : `New ${label.toLowerCase()} (4–64 chars)`
             }
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && (mode === 'unlock' || mode === 'disable-date')) void handleAction();
+              if (e.key === 'Enter' && (mode === 'unlock' || isRemoveMode)) void handleAction();
             }}
           />
           <button
@@ -327,25 +333,27 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
           </button>
           <button
             type="button"
-            className={`btn btn-sm ${mode === 'disable-date' ? 'btn-danger' : 'btn-primary'}`}
+            className={`btn btn-sm ${isRemoveMode ? 'btn-danger' : 'btn-primary'}`}
             disabled={busy}
             onClick={() => void handleAction()}
           >
             {mode === 'setup'
-              ? dateKey
-                ? 'Save & lock day'
+              ? entryId
+                ? 'Save & lock entry'
                 : 'Save lock password'
               : mode === 'change'
               ? 'Update password'
-              : mode === 'disable-date'
+              : isRemoveMode
               ? 'Remove lock'
               : mode === 'forgot'
               ? 'Reset password'
-              : 'Unlock day'}
+              : isPast
+              ? 'Unlock editing'
+              : 'Unlock entry'}
           </button>
         </div>
 
-        {(mode === 'unlock' || mode === 'change' || mode === 'disable-date') && (
+        {(mode === 'unlock' || mode === 'change' || isRemoveMode) && (
           <button
             type="button"
             className="daylock-link-btn"

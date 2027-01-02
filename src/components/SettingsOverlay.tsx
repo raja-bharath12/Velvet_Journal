@@ -748,16 +748,16 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
               <div className="settings-divider" />
               <div className="setting-row">
                 <div className="setting-row-text">
-                  <span className="setting-row-title">Per-Day Lock</span>
+                  <span className="setting-row-title">Per-Entry Lock</span>
                   <span className="setting-row-desc">
-                    {user.dayLockEnabled
-                      ? `Separate password active • ${(user.lockedDates || []).length} locked day${(user.lockedDates || []).length === 1 ? '' : 's'}`
-                      : 'Lock individual dates in Calendar with a separate changeable password.'}
+                    {user.entryLockEnabled || user.dayLockEnabled
+                      ? `Separate password active • ${(user.lockedEntryIds || []).length} locked entr${(user.lockedEntryIds || []).length === 1 ? 'y' : 'ies'}`
+                      : 'Lock individual entries with a separate changeable password — other entries on the same day stay unlocked.'}
                   </span>
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {!user.dayLockEnabled ? (
+                {!(user.entryLockEnabled || user.dayLockEnabled) ? (
                   <button type="button" className="btn btn-sm btn-primary" onClick={onOpenDayLockSetup}>
                     <Lock size={13} /> Set lock password
                   </button>
@@ -769,9 +769,9 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     <button type="button" className="btn btn-sm" onClick={onOpenDayLockForgot}>
                       Reset via email
                     </button>
-                    {(user.unlockedDates || []).length > 0 && (
+                    {(user.unlockedEntryIds || []).length > 0 && (
                       <button type="button" className="btn btn-sm" onClick={() => void onRelockAllDays()}>
-                        <Lock size={13} /> Re-lock all days
+                        <Lock size={13} /> Re-lock all entries
                       </button>
                     )}
                   </>
@@ -831,7 +831,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 <div className="setting-row-text">
                   <span className="setting-row-title">Auto-lock when idle or leaving app</span>
                   <span className="setting-row-desc">
-                    Passwords are never auto-saved. Automatically re-locks PIN, locked days &amp; past-date edit mode on tab close/refresh, backgrounding (&gt;10s), or inactivity.
+                    Passwords are never auto-saved. Automatically re-locks PIN, locked entries &amp; past-date edit mode on tab close/refresh, backgrounding (&gt;10s), or inactivity.
                   </span>
                 </div>
                 <select

@@ -11,9 +11,12 @@ export interface User {
   googlePicture?: string | null;
   role?: 'user' | 'admin';
   pinEnabled: boolean;
+  entryLockEnabled?: boolean;
   dayLockEnabled?: boolean;
   pastEditLockEnabled?: boolean;
   pastEditUnlocked?: boolean;
+  lockedEntryIds?: string[];
+  unlockedEntryIds?: string[];
   lockedDates?: string[];
   unlockedDates?: string[];
   webauthnEnabled: boolean;
@@ -142,6 +145,7 @@ export interface Entry {
   updatedAt: string;
   tags: Tag[];
   attachments: Attachment[];
+  isEntryLocked?: boolean;
   isDayLocked?: boolean;
   reason?: string;
 }
@@ -182,6 +186,17 @@ export interface DayLockStatus {
   hasPassword: boolean;
   lockedDates: string[];
   unlockedDates: string[];
+  lockedEntryIds?: string[];
+  unlockedEntryIds?: string[];
+  mail: MailStatus;
+  recoveryEmail: string;
+  hasRecoveryEmail: boolean;
+}
+
+export interface EntryLockStatus {
+  hasPassword: boolean;
+  lockedEntryIds: string[];
+  unlockedEntryIds: string[];
   mail: MailStatus;
   recoveryEmail: string;
   hasRecoveryEmail: boolean;

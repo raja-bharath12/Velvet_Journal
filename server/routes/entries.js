@@ -18,9 +18,9 @@ const {
 const { requireAuth, requireUnlocked } = require('../auth');
 const { hasValidMagicBytes } = require('../security');
 const {
-  getLockedDateSet,
-  getUnlockedDateSet,
-  isDateLockedForSession,
+  getLockedEntrySet,
+  getUnlockedEntrySet,
+  isEntryLockedForSession,
   redactEntryIfLocked,
   isFutureDate,
   isPastEditLockedForSession,
@@ -117,14 +117,13 @@ router.get('/entries', (req, res) => {
   else if (order === 'updated') orderSql = 'e.is_pinned DESC, e.updated_at DESC';
 
   const rows = db.prepare(`SELECT e.* FROM entries e WHERE ${where.join(' AND ')} ORDER BY ${orderSql}`).all(...params);
-  const lockedSet = getLockedDateSet(req.user.id);
-  const unlockedSet = getUnlockedDateSet(req.session.id);
+  const lockedSet = getLockedEntrySet(req.user.id);
+  const unlockedSet = getUnlockedEntrySet(req.session.id);
   const hasSearch = Boolean(search && String(search).trim());
   const visibleRows = [];
   for (const r of rows) {
-    const dk = dateKeyFromIso(r.entry_date);
-    const isLocked = lockedSet.has(dk) && !unlockedSet.has(dk);
-    // Prevent probing secret content of locked days via search keyword matching!
+    const isLocked = lockedSet.has(r.id) && !unlockedSet.has(r.id);
+    // Prevent probing secret content of locked entries via search keyword matching!
     if (hasSearch && isLocked) continue;
     visibleRows.push(r);
   }
@@ -168,11 +167,11 @@ router.get('/entries/on-this-day', (req, res) => {
 
   const matchedRows = [];
   const reasons = [];
-  const lockedSet = getLockedDateSet(req.user.id);
-  const unlockedSet = getUnlockedDateSet(req.session.id);
+  const lockedSet = getLockedEntrySet(req.user.id);
+  const unlockedSet = getUnlockedEntrySet(req.session.id);
   for (const r of rows) {
     const dKey = dateKeyFromIso(r.entry_date);
-    if (lockedSet.has(dKey) && !unlockedSet.has(dKey)) continue;
+    if (lockedSet.has(r.id) && !unlockedSet.has(r.id)) continue;
     const mmdd = dKey.slice(5, 10);
     const yearDiff = Number(todayKey.slice(0, 4)) - Number(dKey.slice(0, 4));
     if (mmdd === todayMmDd && yearDiff >= 1) {
@@ -193,9 +192,8 @@ router.get('/entries/on-this-day', (req, res) => {
 router.get('/entries/:id', (req, res) => {
   const row = db.prepare(`SELECT * FROM entries WHERE id = ? AND user_id = ?`).get(req.params.id, req.user.id);
   if (!row) return res.status(404).json({ error: 'Entry not found' });
-  const dk = dateKeyFromIso(row.entry_date);
-  if (isDateLockedForSession(req.user.id, req.session.id, dk)) {
-    return res.status(423).json({ error: 'This date is locked. Unlock it first.', dayLocked: true, dateKey: dk });
+  if (isEntryLockedForSession(req.user.id, req.session.id, row.id)) {
+    return res.status(423).json({ error: 'This entry is locked. Unlock it first.', entryLocked: true, entryId: row.id });
   }
   return res.json({ entry: hydrateEntry(row) });
 });
@@ -228,9 +226,6 @@ router.post('/entries', (req, res) => {
       error: 'Future dates cannot be accessed or written until that day arrives.',
       futureDate: true,
     });
-  }
-  if (isDateLockedForSession(req.user.id, req.session.id, entryDk)) {
-    return res.status(423).json({ error: 'This date is locked. Unlock it before adding entries.', dayLocked: true, dateKey: entryDk });
   }
   if (isPastEditLockedForSession(req.user, req.session, entryDk, req)) {
     return res.status(423).json({
@@ -265,8 +260,8 @@ router.post('/entries', (req, res) => {
 router.post('/entries/:id/duplicate', (req, res) => {
   const existing = db.prepare(`SELECT * FROM entries WHERE id = ? AND user_id = ?`).get(req.params.id, req.user.id);
   if (!existing) return res.status(404).json({ error: 'Entry not found' });
-  if (isDateLockedForSession(req.user.id, req.session.id, dateKeyFromIso(existing.entry_date))) {
-    return res.status(423).json({ error: 'This date is locked. Unlock it first.', dayLocked: true });
+  if (isEntryLockedForSession(req.user.id, req.session.id, existing.id)) {
+    return res.status(423).json({ error: 'This entry is locked. Unlock it first.', entryLocked: true, entryId: existing.id });
   }
   const newId = crypto.randomUUID();
   const now = new Date();
@@ -289,8 +284,8 @@ router.patch('/entries/:id', (req, res) => {
   const existing = db.prepare(`SELECT * FROM entries WHERE id = ? AND user_id = ?`).get(req.params.id, req.user.id);
   if (!existing) return res.status(404).json({ error: 'Entry not found' });
   const existingDk = dateKeyFromIso(existing.entry_date);
-  if (isDateLockedForSession(req.user.id, req.session.id, existingDk)) {
-    return res.status(423).json({ error: 'This date is locked. Unlock it before editing.', dayLocked: true });
+  if (isEntryLockedForSession(req.user.id, req.session.id, existing.id)) {
+    return res.status(423).json({ error: 'This entry is locked. Unlock it before editing.', entryLocked: true, entryId: existing.id });
   }
   if (isPastEditLockedForSession(req.user, req.session, existingDk, req)) {
     return res.status(423).json({
@@ -389,8 +384,8 @@ router.delete('/entries/:id', (req, res) => {
   const existing = db.prepare(`SELECT * FROM entries WHERE id = ? AND user_id = ?`).get(req.params.id, req.user.id);
   if (!existing) return res.status(404).json({ error: 'Entry not found' });
   const existingDk = dateKeyFromIso(existing.entry_date);
-  if (isDateLockedForSession(req.user.id, req.session.id, existingDk)) {
-    return res.status(423).json({ error: 'This date is locked. Unlock it before deleting.', dayLocked: true });
+  if (isEntryLockedForSession(req.user.id, req.session.id, existing.id)) {
+    return res.status(423).json({ error: 'This entry is locked. Unlock it before deleting.', entryLocked: true, entryId: existing.id });
   }
   if (isPastEditLockedForSession(req.user, req.session, existingDk, req)) {
     return res.status(423).json({ error: 'Past entries are read-only. Unlock past-date editing before deleting.', pastEditLocked: true });
@@ -413,8 +408,8 @@ router.post('/entries/:id/restore', (req, res) => {
   const existing = db.prepare(`SELECT * FROM entries WHERE id = ? AND user_id = ?`).get(req.params.id, req.user.id);
   if (!existing) return res.status(404).json({ error: 'Entry not found' });
   const existingDk = dateKeyFromIso(existing.entry_date);
-  if (isDateLockedForSession(req.user.id, req.session.id, existingDk)) {
-    return res.status(423).json({ error: 'This date is locked. Unlock it before restoring.', dayLocked: true });
+  if (isEntryLockedForSession(req.user.id, req.session.id, existing.id)) {
+    return res.status(423).json({ error: 'This entry is locked. Unlock it before restoring.', entryLocked: true, entryId: existing.id });
   }
   if (isPastEditLockedForSession(req.user, req.session, existingDk, req)) {
     return res.status(423).json({ error: 'Past entries are read-only. Unlock past-date editing before restoring.', pastEditLocked: true });
@@ -426,12 +421,12 @@ router.post('/entries/:id/restore', (req, res) => {
 
 router.post('/entries/empty-trash', (req, res) => {
   const trashed = db.prepare(`SELECT id, entry_date FROM entries WHERE user_id = ? AND deleted_at IS NOT NULL`).all(req.user.id);
-  const lockedSet = getLockedDateSet(req.user.id);
-  const unlockedSet = getUnlockedDateSet(req.session.id);
+  const lockedSet = getLockedEntrySet(req.user.id);
+  const unlockedSet = getUnlockedEntrySet(req.session.id);
   let deletedCount = 0;
   for (const row of trashed) {
     const dk = dateKeyFromIso(row.entry_date);
-    if (lockedSet.has(dk) && !unlockedSet.has(dk)) continue;
+    if (lockedSet.has(row.id) && !unlockedSet.has(row.id)) continue;
     if (isPastEditLockedForSession(req.user, req.session, dk, req)) continue;
     const attachments = db.prepare(`SELECT filename FROM attachments WHERE entry_id = ?`).all(row.id);
     for (const a of attachments) removeUploadedFile(a.filename);
@@ -445,8 +440,8 @@ router.post('/entries/:id/attachments', (req, res) => {
   const entry = db.prepare(`SELECT id, entry_date FROM entries WHERE id = ? AND user_id = ?`).get(req.params.id, req.user.id);
   if (!entry) return res.status(404).json({ error: 'Entry not found' });
   const entryDk = dateKeyFromIso(entry.entry_date);
-  if (isDateLockedForSession(req.user.id, req.session.id, entryDk)) {
-    return res.status(423).json({ error: 'This date is locked. Unlock it first.', dayLocked: true });
+  if (isEntryLockedForSession(req.user.id, req.session.id, entry.id)) {
+    return res.status(423).json({ error: 'This entry is locked. Unlock it first.', entryLocked: true, entryId: entry.id });
   }
   if (isPastEditLockedForSession(req.user, req.session, entryDk, req)) {
     return res.status(423).json({ error: 'Past entries are read-only. Unlock past-date editing to attach files.', pastEditLocked: true });
@@ -507,8 +502,8 @@ router.delete('/attachments/:id', (req, res) => {
   if (!att) return res.status(404).json({ error: 'Attachment not found' });
   if (att.entry_date) {
     const attDk = dateKeyFromIso(att.entry_date);
-    if (isDateLockedForSession(req.user.id, req.session.id, attDk)) {
-      return res.status(423).json({ error: 'This date is locked. Unlock it first.', dayLocked: true });
+    if (isEntryLockedForSession(req.user.id, req.session.id, att.entry_id)) {
+      return res.status(423).json({ error: 'This entry is locked. Unlock it first.', entryLocked: true, entryId: att.entry_id });
     }
     if (isPastEditLockedForSession(req.user, req.session, attDk, req)) {
       return res.status(423).json({ error: 'Past entries are read-only. Unlock past-date editing first.', pastEditLocked: true });

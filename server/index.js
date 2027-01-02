@@ -17,7 +17,7 @@ const authRoutes = require('./routes/auth');
 const dayLockRoutes = require('./routes/dayLock');
 const webauthnRoutes = require('./routes/webauthn');
 const firebaseAuthRoutes = require('./routes/firebaseAuth');
-const { isDateLockedForSession, entryDateKey } = require('./dayLock');
+const { isEntryLockedForSession } = require('./dayLock');
 const entryRoutes = require('./routes/entries');
 const tagRoutes = require('./routes/tags');
 const settingsRoutes = require('./routes/settings');
@@ -87,15 +87,15 @@ app.get('/uploads/:filename', requireAuth, requireUnlocked, (req, res) => {
   if (!safeName || safeName.startsWith('.')) return res.status(400).json({ error: 'Invalid filename' });
 
   const att = db
-    .prepare(`SELECT a.mime_type, e.entry_date FROM attachments a LEFT JOIN entries e ON e.id = a.entry_id WHERE a.filename = ? AND a.user_id = ?`)
+    .prepare(`SELECT a.mime_type, a.entry_id FROM attachments a WHERE a.filename = ? AND a.user_id = ?`)
     .get(safeName, req.user.id);
   const isOwnAvatar = req.user.avatar_url === `/uploads/${safeName}`;
 
   if (!att && !isOwnAvatar) {
     return res.status(404).json({ error: 'File not found' });
   }
-  if (att && att.entry_date && isDateLockedForSession(req.user.id, req.session.id, entryDateKey(att.entry_date))) {
-    return res.status(423).json({ error: 'This date is locked. Unlock it to access its media.', dayLocked: true });
+  if (att && att.entry_id && isEntryLockedForSession(req.user.id, req.session.id, att.entry_id)) {
+    return res.status(423).json({ error: 'This entry is locked. Unlock it to access its media.', entryLocked: true, entryId: att.entry_id });
   }
 
   const fullPath = path.join(UPLOADS_DIR, safeName);

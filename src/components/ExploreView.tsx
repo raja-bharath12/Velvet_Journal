@@ -38,7 +38,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     if (!stats) return;
     try {
       const targetYear = stats.yearInDots?.year || year;
-      const yearEntries = entries.filter((e) => e.entryDate.slice(0, 4) === String(targetYear) && !e.isDayLocked);
+      const yearEntries = entries.filter((e) => e.entryDate.slice(0, 4) === String(targetYear) && !e.isDayLocked && !e.isEntryLocked);
       const totalWords = yearEntries.reduce((sum, e) => {
         const w = String(e.body || '').trim();
         return sum + (w ? w.split(/\s+/).length : 0);

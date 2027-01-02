@@ -4,6 +4,7 @@ import type {
   AuditLog,
   DayLockStatus,
   Entry,
+  EntryLockStatus,
   GeocodeCity,
   HistoricalEvent,
   Idea,
@@ -52,14 +53,14 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
-    let data: { error?: string; locked?: boolean; dayLocked?: boolean; pastEditLocked?: boolean } | null = null;
+    let data: { error?: string; locked?: boolean; dayLocked?: boolean; entryLocked?: boolean; pastEditLocked?: boolean } | null = null;
     try {
       data = await res.json();
       if (data?.error) msg = data.error;
     } catch {
       // ignore non-json error body
     }
-    if (res.status === 423 && onLockedHandler && !data?.dayLocked && !data?.pastEditLocked) {
+    if (res.status === 423 && onLockedHandler && !data?.dayLocked && !data?.entryLocked && !data?.pastEditLocked) {
       onLockedHandler();
     }
     throw new Error(msg);
@@ -257,31 +258,93 @@ export const api = {
     return request<MailStatus>('/api/security/mail-status');
   },
 
+  getEntryLockStatus: async (): Promise<EntryLockStatus> =>
+    useOffline ? offlineApi.getEntryLockStatus() : request<EntryLockStatus>('/api/security/entry-lock'),
+
+  setEntryLockPassword: (newPassword: string, currentPassword = '') =>
+    useOffline
+      ? offlineApi.setEntryLockPassword(newPassword, currentPassword)
+      : request<{ ok: boolean; user: User }>('/api/security/entry-lock/password', {
+          method: 'POST',
+          body: JSON.stringify({ newPassword, currentPassword }),
+        }),
+
+  toggleEntryLock: (entryId: string, locked: boolean, password = '') =>
+    useOffline
+      ? offlineApi.toggleEntryLock(entryId, locked, password)
+      : request<{ ok: boolean; user: User }>('/api/security/entry-lock/toggle', {
+          method: 'POST',
+          body: JSON.stringify({ entryId, locked, password }),
+        }),
+
+  unlockEntry: (payload: { entryId?: string; unlockAll?: boolean; password: string }) =>
+    useOffline
+      ? offlineApi.unlockEntry(payload)
+      : request<{ ok: boolean; user: User }>('/api/security/entry-lock/unlock', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }),
+
+  relockEntries: (entryId?: string) =>
+    useOffline
+      ? offlineApi.relockEntries(entryId)
+      : request<{ ok: boolean; user: User }>('/api/security/entry-lock/relock', {
+          method: 'POST',
+          body: JSON.stringify(entryId ? { entryId } : {}),
+        }),
+
+  forgotEntryLockPassword: () =>
+    useOffline
+      ? Promise.reject(new Error('Email recovery requires the online server.'))
+      : request<{ ok: boolean; maskedEmail: string; expiresInSec: number }>('/api/security/entry-lock/forgot', {
+          method: 'POST',
+        }),
+
+  resetEntryLockPassword: (code: string, newPassword: string) =>
+    useOffline
+      ? Promise.reject(new Error('Email recovery requires the online server.'))
+      : request<{ ok: boolean; user: User }>('/api/security/entry-lock/reset', {
+          method: 'POST',
+          body: JSON.stringify({ code, newPassword }),
+        }),
+
   getDayLockStatus: async (): Promise<DayLockStatus> => {
     if (useOffline) {
+      const st = await offlineApi.getEntryLockStatus();
       return {
-        hasPassword: false,
+        hasPassword: st.hasPassword,
         lockedDates: [],
         unlockedDates: [],
-        mail: { configured: false, provider: 'none', missingKeys: ['SMTP_HOST'] },
-        recoveryEmail: '',
-        hasRecoveryEmail: false,
+        lockedEntryIds: st.lockedEntryIds,
+        unlockedEntryIds: st.unlockedEntryIds,
+        mail: st.mail,
+        recoveryEmail: st.recoveryEmail,
+        hasRecoveryEmail: st.hasRecoveryEmail,
       };
     }
-    return request<DayLockStatus>('/api/security/day-lock');
+    return request<DayLockStatus>('/api/security/entry-lock').then((st) => ({
+      hasPassword: st.hasPassword,
+      lockedDates: [],
+      unlockedDates: [],
+      lockedEntryIds: st.lockedEntryIds,
+      unlockedEntryIds: st.unlockedEntryIds,
+      mail: st.mail,
+      recoveryEmail: st.recoveryEmail,
+      hasRecoveryEmail: st.hasRecoveryEmail,
+    }));
   },
 
   setDayLockPassword: (newPassword: string, currentPassword = '') =>
     useOffline
-      ? Promise.reject(new Error('Per-day lock password sync requires the online server.'))
-      : request<{ ok: boolean; user: User }>('/api/security/day-lock/password', {
+      ? offlineApi.setEntryLockPassword(newPassword, currentPassword)
+      : request<{ ok: boolean; user: User }>('/api/security/entry-lock/password', {
           method: 'POST',
           body: JSON.stringify({ newPassword, currentPassword }),
         }),
 
   toggleDayLock: (date: string, locked: boolean, password = '') =>
     useOffline
-      ? Promise.reject(new Error('Per-day lock requires the online server.'))
+      ? Promise.reject(new Error('Locks are now per-entry instead of per-day.'))
       : request<{ ok: boolean; user: User }>('/api/security/day-lock/toggle', {
           method: 'POST',
           body: JSON.stringify({ date, locked, password }),
@@ -289,31 +352,31 @@ export const api = {
 
   unlockDay: (payload: { date?: string; unlockAll?: boolean; password: string }) =>
     useOffline
-      ? Promise.reject(new Error('Per-day lock requires the online server.'))
+      ? offlineApi.unlockEntry({ unlockAll: payload.unlockAll, password: payload.password })
       : request<{ ok: boolean; user: User }>('/api/security/day-lock/unlock', {
           method: 'POST',
           body: JSON.stringify(payload),
         }),
 
-  relockDays: (date?: string) =>
+  relockDays: () =>
     useOffline
-      ? Promise.reject(new Error('Per-day lock requires the online server.'))
-      : request<{ ok: boolean; user: User }>('/api/security/day-lock/relock', {
+      ? offlineApi.relockEntries()
+      : request<{ ok: boolean; user: User }>('/api/security/entry-lock/relock', {
           method: 'POST',
-          body: JSON.stringify(date ? { date } : {}),
+          body: JSON.stringify({}),
         }),
 
   forgotDayLockPassword: () =>
     useOffline
       ? Promise.reject(new Error('Email recovery requires the online server.'))
-      : request<{ ok: boolean; maskedEmail: string; expiresInSec: number }>('/api/security/day-lock/forgot', {
+      : request<{ ok: boolean; maskedEmail: string; expiresInSec: number }>('/api/security/entry-lock/forgot', {
           method: 'POST',
         }),
 
   resetDayLockPassword: (code: string, newPassword: string) =>
     useOffline
       ? Promise.reject(new Error('Email recovery requires the online server.'))
-      : request<{ ok: boolean; user: User }>('/api/security/day-lock/reset', {
+      : request<{ ok: boolean; user: User }>('/api/security/entry-lock/reset', {
           method: 'POST',
           body: JSON.stringify({ code, newPassword }),
         }),
@@ -365,7 +428,7 @@ export const api = {
         }),
 
   lockAllNow: (reason = 'manual', keepalive = false) => {
-    if (useOffline) return offlineApi.lockSession().then(() => ({ ok: true, user: null as User | null }));
+    if (useOffline) return offlineApi.lockAllNow();
     return fetch(`${getApiBase()}/api/security/lock-all`, {
       method: 'POST',
       credentials: 'include',

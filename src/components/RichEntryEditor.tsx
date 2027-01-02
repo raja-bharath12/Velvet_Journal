@@ -9,12 +9,15 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Indent,
   Italic,
   Link2,
   List,
   ListOrdered,
+  Lock,
   Mic,
   Minus,
   MoreHorizontal,
@@ -33,6 +36,7 @@ import {
   Trash2,
   Underline,
   Undo2,
+  Unlock,
   Volume2,
   X,
 } from 'lucide-react';
@@ -40,6 +44,7 @@ import { api, isOfflineMode } from '../api';
 import { sanitizeEntryHtml } from '../sanitizeHtml';
 import { EDITOR_TEXT_COLORS, getFontStack, MOOD_META, t } from '../constants';
 import type { Entry, Settings, Tag } from '../types';
+import { ConfirmModal } from './ConfirmModal';
 import { MoodIcon } from './MoodIcon';
 
 interface RichEntryEditorProps {
@@ -48,6 +53,15 @@ interface RichEntryEditorProps {
   settings: Settings;
   isDeleted: boolean;
   isReadOnlyPast?: boolean;
+  isEntryProtected?: boolean;
+  entryIndex?: number;
+  entryTotal?: number;
+  slideDir?: 'next' | 'prev' | null;
+  onNavigatePrev?: () => void;
+  onNavigateNext?: () => void;
+  onLockEntry?: (entry: Entry) => void;
+  onRelockEntry?: (entry: Entry) => void;
+  onRemoveEntryLock?: (entry: Entry) => void;
   onUnlockPastEdit?: () => void;
   autoAction?: 'mood' | 'voice' | null;
   onAutoActionHandled?: () => void;
@@ -55,6 +69,7 @@ interface RichEntryEditorProps {
   onEntryUpdated: (entry: Entry) => void;
   onEntryDuplicated?: (entry: Entry) => void;
   onEntryRemoved: (id: string) => void;
+  onEntryDeleted?: (entry: Entry, permanent: boolean) => void;
   onRefreshAll: () => Promise<void>;
   onOpenCreateTag: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -95,6 +110,15 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   settings,
   isDeleted,
   isReadOnlyPast = false,
+  isEntryProtected = false,
+  entryIndex,
+  entryTotal,
+  slideDir = null,
+  onNavigatePrev,
+  onNavigateNext,
+  onLockEntry,
+  onRelockEntry,
+  onRemoveEntryLock,
   onUnlockPastEdit,
   autoAction,
   onAutoActionHandled,
@@ -102,6 +126,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   onEntryUpdated,
   onEntryDuplicated,
   onEntryRemoved,
+  onEntryDeleted,
   onRefreshAll,
   onOpenCreateTag,
   onNotify,
@@ -122,6 +147,8 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   const [recording, setRecording] = useState(false);
   const [recordSecs, setRecordSecs] = useState(0);
   const [fetchingWeather, setFetchingWeather] = useState(false);
+  const [deleteConfirmMode, setDeleteConfirmMode] = useState<'trash' | 'permanent' | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const editorRef = useRef<HTMLDivElement>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -135,8 +162,29 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   const activeIdRef = useRef<string>(entry.id);
   const titleRef = useRef<string>(entry.title);
   const rootPaneRef = useRef<HTMLDivElement>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number; blocked: boolean } | null>(null);
 
   const readOnly = isDeleted || isReadOnlyPast;
+  const hasPager = typeof entryIndex === 'number' && typeof entryTotal === 'number' && entryTotal > 0;
+  const backwardCount = hasPager ? Math.max(0, entryIndex as number) : 0;
+  const forwardCount = hasPager ? Math.max(0, (entryTotal as number) - 1 - (entryIndex as number)) : 0;
+
+  const cancelPendingSave = (entryId?: string) => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!entryId || pendingPatchRef.current?.id === entryId) {
+      pendingPatchRef.current = null;
+    }
+    if (entryId) {
+      try {
+        localStorage.removeItem(`vj_draft_${entryId}`);
+      } catch {
+        // ignore storage cleanup errors
+      }
+    }
+  };
   const maxLocalDatetime = (() => {
     const d = new Date();
     const p = (n: number) => String(n).padStart(2, '0');
@@ -187,6 +235,8 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     setTagOpen(false);
     setColorOpen(false);
     setMoreOpen(false);
+    setDeleteConfirmMode(null);
+    setDeleteBusy(false);
     if (editorRef.current) {
       let rawHtml = entry.bodyHtml && entry.bodyHtml.trim() ? entry.bodyHtml : plainToHtml(entry.body);
       // Restore unsynced local recovery draft if a network drop interrupted the last save
@@ -517,15 +567,121 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     }
   };
 
+  // Keyboard shortcut: Alt+Left / Alt+Right flips between entries cleanly
+  useEffect(() => {
+    if (!hasPager) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (deleteConfirmMode || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key === 'ArrowLeft' && backwardCount > 0 && onNavigatePrev) {
+        e.preventDefault();
+        flushPendingSave();
+        onNavigatePrev();
+      } else if (e.key === 'ArrowRight' && forwardCount > 0 && onNavigateNext) {
+        e.preventDefault();
+        flushPendingSave();
+        onNavigateNext();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hasPager, backwardCount, forwardCount, deleteConfirmMode, onNavigatePrev, onNavigateNext]);
+
+  const handlePaneTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (
+      !hasPager ||
+      deleteConfirmMode ||
+      moodOpen ||
+      tagOpen ||
+      colorOpen ||
+      moreOpen ||
+      recording ||
+      e.touches.length !== 1
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    // Leave outer left/right edge zone reserved for mobile edge-back / exit gesture
+    if (touch.clientX <= 24 || touch.clientX >= window.innerWidth - 24) {
+      swipeStartRef.current = null;
+      return;
+    }
+    let el = e.target instanceof HTMLElement ? e.target : null;
+    let blocked = false;
+    while (el && el !== rootPaneRef.current) {
+      const tag = el.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'AUDIO' ||
+        tag === 'BUTTON' ||
+        tag === 'A' ||
+        el.classList.contains('rich-toolbar-scroll') ||
+        el.classList.contains('rich-toolbar')
+      ) {
+        blocked = true;
+        break;
+      }
+      if (el.scrollWidth > el.clientWidth + 4) {
+        const ov = getComputedStyle(el).overflowX;
+        if (ov === 'auto' || ov === 'scroll') {
+          blocked = true;
+          break;
+        }
+      }
+      el = el.parentElement;
+    }
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now(), blocked };
+  };
+
+  const handlePaneTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || start.blocked || e.changedTouches.length !== 1) return;
+    if (Date.now() - start.time > 700) return;
+    // Never hijack horizontal text selection inside contentEditable
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && String(sel).trim().length > 0) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 58 || Math.abs(dx) <= Math.abs(dy) * 1.55) return;
+    if (dx < 0) {
+      if (forwardCount > 0 && onNavigateNext) {
+        flushPendingSave();
+        onNavigateNext();
+      } else {
+        onNotify('Last entry — no next entry');
+      }
+    } else if (dx > 0) {
+      if (backwardCount > 0 && onNavigatePrev) {
+        flushPendingSave();
+        onNavigatePrev();
+      } else {
+        onNotify('First entry — no previous entry');
+      }
+    }
+  };
+
   const handleDeleteCurrent = async (permanent = false) => {
-    if (permanent && !window.confirm('Delete this entry permanently? This cannot be undone.')) return;
+    setDeleteBusy(true);
     try {
+      // Cancel any debounced auto-save so it cannot race with DELETE
+      cancelPendingSave(entry.id);
       await api.deleteEntry(entry.id, permanent);
+      setDeleteConfirmMode(null);
       onEntryRemoved(entry.id);
-      onNotify(permanent ? 'Entry permanently deleted' : 'Moved to Deleted');
+      if (onEntryDeleted) {
+        onEntryDeleted(entry, permanent);
+      } else {
+        onNotify(permanent ? 'Entry permanently deleted' : 'Moved to Deleted');
+      }
       await onRefreshAll();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Delete failed', true);
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -543,9 +699,22 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   const audioAtts = entry.attachments.filter((a) => a.kind === 'audio' || a.mimeType.startsWith('audio/'));
   const fontStack = getFontStack(settings.fontFamily);
   const lang = settings.language;
+  const deleteWarning = (() => {
+    const reasons: string[] = [];
+    if (entry.isPinned) reasons.push('pinned');
+    if (entry.isFavorite) reasons.push('favorited');
+    if (audioAtts.length > 0) reasons.push(`has ${audioAtts.length} voice note${audioAtts.length === 1 ? '' : 's'}`);
+    if (isEntryProtected) reasons.push('locked');
+    return reasons.length > 0 ? `Heads up: this entry is ${reasons.join(', ')}.` : null;
+  })();
 
   return (
-    <div className="editor-pane" ref={rootPaneRef}>
+    <div
+      className="editor-pane"
+      ref={rootPaneRef}
+      onTouchStart={handlePaneTouchStart}
+      onTouchEnd={handlePaneTouchEnd}
+    >
       {isDeleted && (
         <div className="trash-banner">
           <span>This entry is in Deleted.</span>
@@ -553,7 +722,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
             <button type="button" className="btn btn-sm" onClick={() => void handleRestoreCurrent()}>
               <RotateCcw size={14} /> Restore
             </button>
-            <button type="button" className="btn btn-sm btn-danger" onClick={() => void handleDeleteCurrent(true)}>
+            <button type="button" className="btn btn-sm btn-danger" onClick={() => setDeleteConfirmMode('permanent')}>
               <Trash2 size={14} /> Delete forever
             </button>
           </div>
@@ -712,7 +881,54 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
               <button type="button" className="tb-btn" title="Export entry as TXT" onClick={handleExportSingle}>
                 <Share2 size={14} />
               </button>
-              <button type="button" className="tb-btn danger" title="Move to Deleted" onClick={() => void handleDeleteCurrent(false)}>
+              {isEntryProtected ? (
+                <>
+                  {onRelockEntry && (
+                    <button
+                      type="button"
+                      className="tb-btn active"
+                      title="Re-lock this entry"
+                      onClick={() => {
+                        flushPendingSave();
+                        onRelockEntry(entry);
+                      }}
+                    >
+                      <Lock size={14} />
+                    </button>
+                  )}
+                  {onRemoveEntryLock && (
+                    <button
+                      type="button"
+                      className="tb-btn"
+                      title="Remove lock from this entry"
+                      onClick={() => onRemoveEntryLock(entry)}
+                    >
+                      <Unlock size={14} />
+                    </button>
+                  )}
+                </>
+              ) : (
+                onLockEntry && (
+                  <button
+                    type="button"
+                    className="tb-btn"
+                    title="Lock this entry"
+                    onClick={() => {
+                      flushPendingSave();
+                      onLockEntry(entry);
+                    }}
+                  >
+                    <Lock size={14} />
+                  </button>
+                )
+              )}
+              <button
+                type="button"
+                className="tb-btn danger tb-delete-btn"
+                title="Move to Deleted"
+                aria-label="Move entry to Deleted"
+                onClick={() => setDeleteConfirmMode('trash')}
+              >
                 <Trash2 size={14} />
               </button>
               <div style={{ position: 'relative' }}>
@@ -761,6 +977,43 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
         </div>
       </div>
 
+      {/* Entry Forward / Backward Pagination & Swipe Bar */}
+      {hasPager && (
+        <div className="entry-pager-bar" aria-label="Entry navigation">
+          <button
+            type="button"
+            className="entry-pager-btn"
+            disabled={backwardCount <= 0}
+            title={backwardCount > 0 ? `Previous entry (${backwardCount} before) — Alt+Left` : 'First entry'}
+            onClick={() => {
+              flushPendingSave();
+              onNavigatePrev?.();
+            }}
+          >
+            <ChevronLeft size={15} />
+            <span>Prev</span>
+            <span className="entry-pager-count">{backwardCount}</span>
+          </button>
+          <span className="entry-pager-pos" aria-live="polite" title="Current position in list">
+            {(entryIndex as number) + 1} / {entryTotal}
+          </span>
+          <button
+            type="button"
+            className="entry-pager-btn"
+            disabled={forwardCount <= 0}
+            title={forwardCount > 0 ? `Next entry (${forwardCount} remaining) — Alt+Right` : 'Last entry'}
+            onClick={() => {
+              flushPendingSave();
+              onNavigateNext?.();
+            }}
+          >
+            <span className="entry-pager-count">{forwardCount}</span>
+            <span>Next</span>
+            <ChevronRight size={15} />
+          </button>
+        </div>
+      )}
+
       {/* Live Voice Recording Indicator */}
       {recording && (
         <div className="voice-rec-bar">
@@ -774,7 +1027,11 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
 
       {/* Main Entry Canvas */}
       <div className="editor-scroll">
-        <div className="editor-inner" dir={rtlOverride ? 'rtl' : 'ltr'}>
+        <div
+          key={entry.id}
+          className={`editor-inner ${slideDir === 'next' ? 'entry-slide-next' : slideDir === 'prev' ? 'entry-slide-prev' : ''}`}
+          dir={rtlOverride ? 'rtl' : 'ltr'}
+        >
           <div className="editor-accent-stamp">{formatAccentStamp(entry.entryDate)}</div>
 
           {/* Mood icon directly beside Title (matches screenshot!) */}
@@ -1016,6 +1273,27 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={deleteConfirmMode !== null}
+        title={deleteConfirmMode === 'permanent' ? 'Delete entry permanently?' : 'Move entry to Deleted?'}
+        message={
+          deleteConfirmMode === 'permanent'
+            ? `${title.trim() ? `"${title.trim()}"` : 'This entry'} and its voice notes will be permanently removed. This cannot be undone.`
+            : `${title.trim() ? `"${title.trim()}"` : 'This entry'} will be moved to Deleted. You can restore it anytime from Deleted.`
+        }
+        warning={deleteWarning}
+        confirmLabel={deleteConfirmMode === 'permanent' ? 'Delete forever' : 'Move to Deleted'}
+        cancelLabel="Cancel"
+        danger
+        busy={deleteBusy}
+        onCancel={() => {
+          if (!deleteBusy) setDeleteConfirmMode(null);
+        }}
+        onConfirm={() => {
+          if (deleteConfirmMode) void handleDeleteCurrent(deleteConfirmMode === 'permanent');
+        }}
+      />
     </div>
   );
 };

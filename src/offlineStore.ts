@@ -101,11 +101,18 @@ interface OfflineDB {
   pinHash: string | null;
   pinFailedAttempts?: number;
   pinLockedUntil?: number;
+  entryLockHash?: string | null;
+  entryLockFailedAttempts?: number;
+  entryLockLockedUntil?: number;
+  lockedEntryIds?: string[];
   settings: Settings;
   tags: Tag[];
   entries: Array<Omit<Entry, 'tags'> & { tagIds: string[] }>;
   ideas: Idea[];
 }
+
+// Session-only unlocked entry IDs — never persisted to disk!
+const sessionUnlockedEntryIds = new Set<string>();
 
 function uid() {
   return typeof crypto !== 'undefined' && crypto.randomUUID
@@ -239,10 +246,48 @@ function save(db: OfflineDB) {
   }
 }
 
-function hydrate(db: OfflineDB, raw: OfflineDB['entries'][number]): Entry {
+function offlineSafeUser(db: OfflineDB): User {
+  const lockedEntryIds = db.lockedEntryIds || [];
+  const enabled = Boolean(db.entryLockHash);
+  return {
+    ...db.user,
+    entryLockEnabled: enabled,
+    dayLockEnabled: enabled,
+    lockedEntryIds: [...lockedEntryIds],
+    unlockedEntryIds: [...sessionUnlockedEntryIds].filter((id) => lockedEntryIds.includes(id)),
+    lockedDates: [],
+    unlockedDates: [],
+  };
+}
+
+function hydrate(db: OfflineDB, raw: OfflineDB['entries'][number], redact = false): Entry {
+  const lockedIds = db.lockedEntryIds || [];
+  const isLocked = redact && lockedIds.includes(raw.id) && !sessionUnlockedEntryIds.has(raw.id);
+  if (isLocked) {
+    return {
+      id: raw.id,
+      title: 'Locked entry',
+      body: 'Unlock this entry with your lock password to read.',
+      bodyHtml: '',
+      mood: null,
+      weather: null,
+      entryDate: raw.entryDate,
+      isPinned: raw.isPinned,
+      isFavorite: raw.isFavorite,
+      deletedAt: raw.deletedAt,
+      createdAt: raw.createdAt,
+      updatedAt: raw.updatedAt,
+      tags: [],
+      attachments: [],
+      isEntryLocked: true,
+      isDayLocked: false,
+    };
+  }
   return {
     ...raw,
     tags: db.tags.filter((t) => raw.tagIds.includes(t.id)),
+    isEntryLocked: false,
+    isDayLocked: false,
   };
 }
 
@@ -360,11 +405,47 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+async function checkEntryLockWithLockout(db: OfflineDB, password: string): Promise<void> {
+  if (!db.entryLockHash) throw new Error('Set an entry-lock password first.');
+  const now = Date.now();
+  if (db.entryLockLockedUntil && db.entryLockLockedUntil > now) {
+    const secs = Math.max(1, Math.ceil((db.entryLockLockedUntil - now) / 1000));
+    throw new Error(`Too many wrong lock password attempts. Try again in ${secs}s.`);
+  }
+  let ok = false;
+  if (db.entryLockHash.startsWith('pbkdf2$')) {
+    const parts = db.entryLockHash.split('$');
+    if (parts.length === 4) {
+      const iterations = Number(parts[1]);
+      const salt = fromHex(parts[2]);
+      const expected = parts[3];
+      if (Number.isFinite(iterations) && iterations > 0 && salt.length > 0 && crypto?.subtle) {
+        const actual = await derivePbkdf2(password, salt, iterations);
+        ok = timingSafeEqualHex(actual, expected);
+      }
+    }
+  }
+  if (!ok) {
+    const attempts = (db.entryLockFailedAttempts || 0) + 1;
+    db.entryLockFailedAttempts = attempts;
+    if (attempts >= PIN_MAX_ATTEMPTS) {
+      const cooldownMs = 5 * 60_000;
+      db.entryLockLockedUntil = now + cooldownMs;
+      save(db);
+      throw new Error(`Too many wrong attempts. Entry lock is paused for 5 minutes.`);
+    }
+    save(db);
+    throw new Error(`Incorrect entry-lock password (${Math.max(0, PIN_MAX_ATTEMPTS - attempts)} left).`);
+  }
+  db.entryLockFailedAttempts = 0;
+  db.entryLockLockedUntil = 0;
+}
+
 export const offlineApi = {
   me: async () => {
     await ensureHydrated();
     const db = load();
-    return { user: { ...db.user }, settings: { ...db.settings }, sessionId: 'offline-local', activeSessions: 1 };
+    return { user: offlineSafeUser(db), settings: { ...db.settings }, sessionId: 'offline-local', activeSessions: 1 };
   },
   continueGuest: async () => offlineApi.me(),
   register: async () => offlineApi.me(),
@@ -463,9 +544,80 @@ export const offlineApi = {
   },
   lockSession: async () => {
     const db = load();
+    sessionUnlockedEntryIds.clear();
     db.user.isLocked = true;
     save(db);
     return { ok: true, isLocked: true };
+  },
+  lockAllNow: async () => {
+    const db = load();
+    sessionUnlockedEntryIds.clear();
+    if (db.user.pinEnabled) db.user.isLocked = true;
+    save(db);
+    return { ok: true, user: offlineSafeUser(db) };
+  },
+  getEntryLockStatus: async () => {
+    await ensureHydrated();
+    const db = load();
+    const lockedEntryIds = db.lockedEntryIds || [];
+    return {
+      hasPassword: Boolean(db.entryLockHash),
+      lockedEntryIds: [...lockedEntryIds],
+      unlockedEntryIds: [...sessionUnlockedEntryIds].filter((id) => lockedEntryIds.includes(id)),
+      mail: { configured: false, provider: 'none' as const, missingKeys: ['SMTP_HOST'] },
+      recoveryEmail: '',
+      hasRecoveryEmail: false,
+    };
+  },
+  setEntryLockPassword: async (newPassword: string, currentPassword = '') => {
+    const db = load();
+    if (String(newPassword || '').length < 4 || String(newPassword || '').length > 64) {
+      throw new Error('Lock password must be 4–64 characters long.');
+    }
+    if (db.entryLockHash) {
+      await checkEntryLockWithLockout(db, currentPassword);
+    }
+    db.entryLockHash = await hashPin(newPassword);
+    db.entryLockFailedAttempts = 0;
+    db.entryLockLockedUntil = 0;
+    save(db);
+    return { ok: true, user: offlineSafeUser(db) };
+  },
+  toggleEntryLock: async (entryId: string, locked: boolean, password = '') => {
+    const db = load();
+    if (!db.entries.some((e) => e.id === entryId)) throw new Error('Entry not found.');
+    const set = new Set(db.lockedEntryIds || []);
+    if (locked) {
+      if (!db.entryLockHash) throw new Error('Set an entry-lock password first.');
+      set.add(entryId);
+      sessionUnlockedEntryIds.delete(entryId);
+    } else {
+      if (!sessionUnlockedEntryIds.has(entryId)) {
+        await checkEntryLockWithLockout(db, password);
+      }
+      set.delete(entryId);
+      sessionUnlockedEntryIds.delete(entryId);
+    }
+    db.lockedEntryIds = [...set];
+    save(db);
+    return { ok: true, user: offlineSafeUser(db) };
+  },
+  unlockEntry: async (payload: { entryId?: string; unlockAll?: boolean; password: string }) => {
+    const db = load();
+    await checkEntryLockWithLockout(db, payload.password);
+    if (payload.unlockAll) {
+      for (const id of db.lockedEntryIds || []) sessionUnlockedEntryIds.add(id);
+    } else if (payload.entryId) {
+      sessionUnlockedEntryIds.add(payload.entryId);
+    }
+    save(db);
+    return { ok: true, user: offlineSafeUser(db) };
+  },
+  relockEntries: async (entryId?: string) => {
+    const db = load();
+    if (entryId) sessionUnlockedEntryIds.delete(entryId);
+    else sessionUnlockedEntryIds.clear();
+    return { ok: true, user: offlineSafeUser(db) };
   },
   unlockWebAuthn: async () => {
     throw new Error('Use your 4-digit PIN code to unlock in offline mode.');
@@ -485,12 +637,21 @@ export const offlineApi = {
   getEntries: async (params: Record<string, string | number | boolean | undefined> = {}) => {
     const db = load();
     const isDel = params.deleted === '1' || params.deleted === true;
+    const lockedIds = new Set(db.lockedEntryIds || []);
     let list = db.entries.filter((e) => (isDel ? Boolean(e.deletedAt) : !e.deletedAt));
     if (params.search) {
       const q = String(params.search).toLowerCase();
-      list = list.filter((e) => e.title.toLowerCase().includes(q) || e.body.toLowerCase().includes(q));
+      list = list.filter((e) => {
+        if (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)) return false;
+        return e.title.toLowerCase().includes(q) || e.body.toLowerCase().includes(q);
+      });
     }
-    if (params.tagId) list = list.filter((e) => e.tagIds.includes(String(params.tagId)));
+    if (params.tagId) {
+      list = list.filter((e) => {
+        if (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)) return false;
+        return e.tagIds.includes(String(params.tagId));
+      });
+    }
     if (params.date) list = list.filter((e) => e.entryDate.slice(0, 10) === String(params.date));
     list.sort((a, b) => {
       if (isDel) return (b.deletedAt || '').localeCompare(a.deletedAt || '');
@@ -499,10 +660,11 @@ export const offlineApi = {
       if (params.order === 'updated') return b.updatedAt.localeCompare(a.updatedAt);
       return b.entryDate.localeCompare(a.entryDate);
     });
-    return { entries: list.map((e) => hydrate(db, e)) };
+    return { entries: list.map((e) => hydrate(db, e, true)) };
   },
   getOnThisDay: async (more = false) => {
     const db = load();
+    const lockedIds = new Set(db.lockedEntryIds || []);
     const now = new Date();
     const todayK = dateKey(now);
     const mmdd = todayK.slice(5, 10);
@@ -514,14 +676,15 @@ export const offlineApi = {
     const sixMK = dateKey(sixM);
     const out: Entry[] = [];
     for (const e of db.entries.filter((x) => !x.deletedAt && x.entryDate.slice(0, 10) < todayK)) {
+      if (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)) continue;
       const k = e.entryDate.slice(0, 10);
       if (k.slice(5, 10) === mmdd) {
         const diff = now.getFullYear() - Number(k.slice(0, 4));
-        if (diff >= 1) out.push({ ...hydrate(db, e), reason: `${diff} year${diff === 1 ? '' : 's'} ago` });
+        if (diff >= 1) out.push({ ...hydrate(db, e, true), reason: `${diff} year${diff === 1 ? '' : 's'} ago` });
       } else if (more && k === oneMK) {
-        out.push({ ...hydrate(db, e), reason: '1 month ago' });
+        out.push({ ...hydrate(db, e, true), reason: '1 month ago' });
       } else if (more && k === sixMK) {
-        out.push({ ...hydrate(db, e), reason: '6 months ago' });
+        out.push({ ...hydrate(db, e, true), reason: '6 months ago' });
       }
     }
     return { entries: out };
@@ -554,6 +717,9 @@ export const offlineApi = {
   },
   duplicateEntry: async (id: string) => {
     const db = load();
+    if ((db.lockedEntryIds || []).includes(id) && !sessionUnlockedEntryIds.has(id)) {
+      throw new Error('This entry is locked. Unlock it first.');
+    }
     const orig = db.entries.find((e) => e.id === id);
     if (!orig) throw new Error('Entry not found');
     const now = new Date();
@@ -573,6 +739,9 @@ export const offlineApi = {
   },
   updateEntry: async (id: string, payload: Partial<Entry> & { tagIds?: string[] }) => {
     const db = load();
+    if ((db.lockedEntryIds || []).includes(id) && !sessionUnlockedEntryIds.has(id)) {
+      throw new Error('This entry is locked. Unlock it before editing.');
+    }
     const target = db.entries.find((e) => e.id === id);
     if (!target) throw new Error('Entry not found');
     if (payload.title !== undefined) target.title = payload.title;
@@ -599,8 +768,13 @@ export const offlineApi = {
   },
   deleteEntry: async (id: string, permanent = false) => {
     const db = load();
+    if ((db.lockedEntryIds || []).includes(id) && !sessionUnlockedEntryIds.has(id)) {
+      throw new Error('This entry is locked. Unlock it before deleting.');
+    }
     if (permanent) {
       db.entries = db.entries.filter((e) => e.id !== id);
+      db.lockedEntryIds = (db.lockedEntryIds || []).filter((x) => x !== id);
+      sessionUnlockedEntryIds.delete(id);
       save(db);
       return { ok: true, permanent: true };
     }
@@ -614,6 +788,9 @@ export const offlineApi = {
   },
   restoreEntry: async (id: string) => {
     const db = load();
+    if ((db.lockedEntryIds || []).includes(id) && !sessionUnlockedEntryIds.has(id)) {
+      throw new Error('This entry is locked. Unlock it before restoring.');
+    }
     const target = db.entries.find((e) => e.id === id);
     if (!target) throw new Error('Entry not found');
     target.deletedAt = null;
@@ -622,13 +799,17 @@ export const offlineApi = {
   },
   emptyTrash: async () => {
     const db = load();
+    const lockedIds = new Set(db.lockedEntryIds || []);
     const before = db.entries.length;
-    db.entries = db.entries.filter((e) => !e.deletedAt);
+    db.entries = db.entries.filter((e) => !e.deletedAt || (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)));
     save(db);
     return { ok: true, deletedCount: before - db.entries.length };
   },
   uploadAttachments: async (entryId: string, files: File[]) => {
     const db = load();
+    if ((db.lockedEntryIds || []).includes(entryId) && !sessionUnlockedEntryIds.has(entryId)) {
+      throw new Error('This entry is locked. Unlock it first.');
+    }
     const target = db.entries.find((e) => e.id === entryId);
     if (!target) throw new Error('Entry not found');
     const audioFiles = files.filter((f) => f.type.startsWith('audio/'));
@@ -657,7 +838,11 @@ export const offlineApi = {
   },
   deleteAttachment: async (id: string) => {
     const db = load();
+    const lockedIds = new Set(db.lockedEntryIds || []);
     for (const e of db.entries) {
+      if (e.attachments.some((a) => a.id === id) && lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)) {
+        throw new Error('This entry is locked. Unlock it first.');
+      }
       e.attachments = e.attachments.filter((a) => a.id !== id);
     }
     save(db);
@@ -665,7 +850,8 @@ export const offlineApi = {
   },
   getTags: async () => {
     const db = load();
-    const active = db.entries.filter((e) => !e.deletedAt);
+    const lockedIds = new Set(db.lockedEntryIds || []);
+    const active = db.entries.filter((e) => !e.deletedAt && !(lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)));
     return {
       tags: db.tags.map((t) => ({
         ...t,
@@ -698,13 +884,15 @@ export const offlineApi = {
   },
   getStats: async (params: { period: 'month' | 'year' | 'all'; year: number; month: number }): Promise<StatsResponse> => {
     const db = load();
+    const lockedIds = new Set(db.lockedEntryIds || []);
+    const isLocked = (e: OfflineDB['entries'][number]) => lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id);
     const active = db.entries.filter((e) => !e.deletedAt);
     const dayMap = new Map<string, { count: number; sum: number; mCnt: number }>();
     for (const e of active) {
       const k = e.entryDate.slice(0, 10);
       const prev = dayMap.get(k) || { count: 0, sum: 0, mCnt: 0 };
       prev.count += 1;
-      if (e.mood !== null) {
+      if (e.mood !== null && !isLocked(e)) {
         prev.sum += e.mood;
         prev.mCnt += 1;
       }
@@ -729,13 +917,14 @@ export const offlineApi = {
     const p = params.period;
     const prefix = p === 'month' ? `${params.year}-${String(params.month).padStart(2, '0')}` : p === 'year' ? `${params.year}-` : '';
     const pRows = prefix ? active.filter((e) => e.entryDate.startsWith(prefix)) : active;
+    const unlockedPRows = pRows.filter((e) => !isLocked(e));
     const pDays = new Set(pRows.map((e) => e.entryDate.slice(0, 10))).size;
     const totalDays = p === 'month' ? new Date(params.year, params.month, 0).getDate() : p === 'year' ? 365 : Math.max(1, dayMap.size);
 
     const moodCounts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
     let mTotal = 0;
     let mSum = 0;
-    for (const e of pRows) {
+    for (const e of unlockedPRows) {
       if (e.mood !== null) {
         moodCounts[e.mood] = (moodCounts[e.mood] || 0) + 1;
         mTotal += 1;
@@ -746,11 +935,11 @@ export const offlineApi = {
     const avgR = avg !== null ? Math.min(5, Math.max(1, Math.round(avg))) : null;
 
     const tagBreakdown = db.tags
-      .map((t) => ({ id: t.id, name: t.name, color: t.color, count: pRows.filter((e) => e.tagIds.includes(t.id)).length }))
+      .map((t) => ({ id: t.id, name: t.name, color: t.color, count: unlockedPRows.filter((e) => e.tagIds.includes(t.id)).length }))
       .filter((t) => t.count > 0);
 
     const trendMap = new Map<string, { sum: number; count: number }>();
-    for (const e of pRows) {
+    for (const e of unlockedPRows) {
       if (e.mood === null) continue;
       const k = p === 'month' ? e.entryDate.slice(0, 10) : e.entryDate.slice(0, 7);
       const prev = trendMap.get(k) || { sum: 0, count: 0 };
@@ -931,11 +1120,17 @@ export const offlineApi = {
   },
   exportJsonBlob: () => {
     const db = load();
-    return new Blob([JSON.stringify({ app: 'Velvet Journal', version: 2, exportedAt: new Date().toISOString(), settings: db.settings, tags: db.tags, entries: db.entries }, null, 2)], { type: 'application/json' });
+    const lockedIds = new Set(db.lockedEntryIds || []);
+    const visible = db.entries.filter((e) => !e.deletedAt && !(lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)));
+    return new Blob([JSON.stringify({ app: 'Velvet Journal', version: 2, exportedAt: new Date().toISOString(), settings: db.settings, tags: db.tags, entries: visible }, null, 2)], { type: 'application/json' });
   },
   exportTxtBlob: () => {
     const db = load();
-    const text = db.entries.filter((e) => !e.deletedAt).map((e) => `${e.entryDate}\n${e.title}\n\n${e.body}\n\n---\n`).join('\n');
+    const lockedIds = new Set(db.lockedEntryIds || []);
+    const text = db.entries
+      .filter((e) => !e.deletedAt && !(lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)))
+      .map((e) => `${e.entryDate}\n${e.title}\n\n${e.body}\n\n---\n`)
+      .join('\n');
     return new Blob([`Velvet Journal Export\n\n${text}`], { type: 'text/plain' });
   },
 };

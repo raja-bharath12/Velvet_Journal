@@ -1,7 +1,7 @@
 const express = require('express');
 const { db } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
-const { getLockedDateSet, getUnlockedDateSet } = require('../dayLock');
+const { getLockedEntrySet, getUnlockedEntrySet } = require('../dayLock');
 
 const router = express.Router();
 router.use(requireAuth, requireUnlocked);
@@ -60,15 +60,12 @@ router.get('/stats', (req, res) => {
     .prepare(`SELECT id, entry_date, mood FROM entries WHERE user_id = ? AND deleted_at IS NULL ORDER BY entry_date ASC`)
     .all(req.user.id);
 
-  const lockedSet = getLockedDateSet(req.user.id);
-  const unlockedSet = getUnlockedDateSet(req.session.id);
-  const isRowLocked = (r) => {
-    const k = String(r.entry_date).slice(0, 10);
-    return lockedSet.has(k) && !unlockedSet.has(k);
-  };
+  const lockedSet = getLockedEntrySet(req.user.id);
+  const unlockedSet = getUnlockedEntrySet(req.session.id);
+  const isRowLocked = (r) => lockedSet.has(r.id) && !unlockedSet.has(r.id);
 
   // Build 365-day heatmap ending today (aligned to Sunday start for clean grid)
-  // Entry count stays accurate; locked-day moods are withheld for privacy!
+  // Entry count stays accurate; locked-entry moods are withheld for privacy!
   const dayMap = new Map();
   for (const r of allRows) {
     const key = String(r.entry_date).slice(0, 10);
@@ -131,7 +128,7 @@ router.get('/stats', (req, res) => {
   let tagBreakdown = [];
   if (unlockedPeriodRows.length > 0) {
     let tagSql = `
-      SELECT t.id, t.name, t.color, e.entry_date
+      SELECT t.id, t.name, t.color, e.id AS entry_id
       FROM entry_tags et
       INNER JOIN tags t ON t.id = et.tag_id
       INNER JOIN entries e ON e.id = et.entry_id
@@ -147,8 +144,7 @@ router.get('/stats', (req, res) => {
     }
     const tagCounts = new Map();
     for (const row of db.prepare(tagSql).all(...tagParams)) {
-      const dk = String(row.entry_date).slice(0, 10);
-      if (lockedSet.has(dk) && !unlockedSet.has(dk)) continue;
+      if (lockedSet.has(row.entry_id) && !unlockedSet.has(row.entry_id)) continue;
       const prev = tagCounts.get(row.id) || { id: row.id, name: row.name, color: row.color, count: 0 };
       prev.count += 1;
       tagCounts.set(row.id, prev);

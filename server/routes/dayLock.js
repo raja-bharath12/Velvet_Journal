@@ -11,6 +11,7 @@ const router = express.Router();
 
 // Must work even if global PIN is already locked so auto-lock / tab-close always clears day & past-edit unlocks!
 router.post('/security/lock-all', requireAuth, (req, res) => {
+  db.prepare(`DELETE FROM session_unlocked_entries WHERE session_id = ?`).run(req.session.id);
   db.prepare(`DELETE FROM session_unlocked_dates WHERE session_id = ?`).run(req.session.id);
   db.prepare(`UPDATE sessions SET past_edit_unlocked = 0 WHERE id = ?`).run(req.session.id);
   if (req.user.pin_enabled) {
@@ -111,27 +112,27 @@ router.get('/security/mail-status', (_req, res) => {
   return res.json(getMailStatus());
 });
 
-router.get('/security/day-lock', (req, res) => {
+router.get('/security/entry-lock', (req, res) => {
   const user = db.prepare(`SELECT day_lock_hash, day_lock_enabled, email, google_email FROM users WHERE id = ?`).get(req.user.id);
-  const lockedDates = db
-    .prepare(`SELECT date_key FROM locked_dates WHERE user_id = ? ORDER BY date_key ASC`)
+  const lockedEntryIds = db
+    .prepare(`SELECT entry_id FROM locked_entries WHERE user_id = ? ORDER BY created_at ASC`)
     .all(req.user.id)
-    .map((r) => r.date_key);
-  const unlockedDates = db
-    .prepare(`SELECT date_key FROM session_unlocked_dates WHERE session_id = ? ORDER BY date_key ASC`)
+    .map((r) => r.entry_id);
+  const unlockedEntryIds = db
+    .prepare(`SELECT entry_id FROM session_unlocked_entries WHERE session_id = ? ORDER BY unlocked_at ASC`)
     .all(req.session.id)
-    .map((r) => r.date_key);
+    .map((r) => r.entry_id);
   return res.json({
     hasPassword: Boolean(user?.day_lock_enabled && user?.day_lock_hash),
-    lockedDates,
-    unlockedDates,
+    lockedEntryIds,
+    unlockedEntryIds,
     mail: getMailStatus(),
     recoveryEmail: maskEmail(user?.email || user?.google_email || ''),
     hasRecoveryEmail: Boolean(user?.email || user?.google_email),
   });
 });
 
-router.post('/security/day-lock/password', async (req, res) => {
+async function handleSetEntryLockPassword(req, res) {
   const newPassword = String(req.body?.newPassword || '');
   const currentPassword = String(req.body?.currentPassword || '');
   const err = validateLockPassword(newPassword);
@@ -149,50 +150,129 @@ router.post('/security/day-lock/password', async (req, res) => {
     req.user.id
   );
   resetDayLockFailures(req.user.id);
-  logAudit(req.user.id, isChanging ? 'DAY_LOCK_PW_CHANGED' : 'DAY_LOCK_PW_SET', req.session.device_label, req);
+  logAudit(req.user.id, isChanging ? 'ENTRY_LOCK_PW_CHANGED' : 'ENTRY_LOCK_PW_SET', req.session.device_label, req);
+
+  const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
+  const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
+  return res.json({ ok: true, user: safeUser(updated, session) });
+}
+
+router.post('/security/entry-lock/password', handleSetEntryLockPassword);
+
+router.post('/security/entry-lock/toggle', async (req, res) => {
+  const entryId = String(req.body?.entryId || '').trim();
+  const locked = Boolean(req.body?.locked);
+  const password = String(req.body?.password || '');
+  if (!entryId) return res.status(400).json({ error: 'Missing entryId.' });
+
+  const entry = db.prepare(`SELECT id FROM entries WHERE id = ? AND user_id = ?`).get(entryId, req.user.id);
+  if (!entry) return res.status(404).json({ error: 'Entry not found.' });
+
+  if (locked) {
+    if (!req.user.day_lock_enabled || !req.user.day_lock_hash) {
+      return res.status(400).json({ error: 'Set an entry-lock password first.', needsPassword: true });
+    }
+    const nowIso = new Date().toISOString();
+    db.prepare(`INSERT OR IGNORE INTO locked_entries (user_id, entry_id, created_at) VALUES (?, ?, ?)`).run(
+      req.user.id,
+      entryId,
+      nowIso
+    );
+    // Lock immediately in this session so user sees protection take effect right away
+    db.prepare(`DELETE FROM session_unlocked_entries WHERE session_id = ? AND entry_id = ?`).run(req.session.id, entryId);
+    logAudit(req.user.id, 'ENTRY_LOCK_ENABLED', entryId, req);
+  } else {
+    const unlockedNow = db
+      .prepare(`SELECT 1 FROM session_unlocked_entries WHERE session_id = ? AND entry_id = ?`)
+      .get(req.session.id, entryId);
+    if (!unlockedNow) {
+      const check = await verifyDayLockPassword(req.user, password, req);
+      if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
+    }
+    db.prepare(`DELETE FROM locked_entries WHERE user_id = ? AND entry_id = ?`).run(req.user.id, entryId);
+    db.prepare(`DELETE FROM session_unlocked_entries WHERE session_id = ? AND entry_id = ?`).run(req.session.id, entryId);
+    logAudit(req.user.id, 'ENTRY_LOCK_DISABLED', entryId, req);
+  }
 
   const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
   const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
   return res.json({ ok: true, user: safeUser(updated, session) });
 });
 
-router.post('/security/day-lock/toggle', async (req, res) => {
-  const dateKey = String(req.body?.date || '').trim();
-  const locked = Boolean(req.body?.locked);
+router.post('/security/entry-lock/unlock', async (req, res) => {
+  const entryId = String(req.body?.entryId || '').trim();
+  const unlockAll = Boolean(req.body?.unlockAll);
   const password = String(req.body?.password || '');
-  if (!isValidDateKey(dateKey)) {
-    return res.status(400).json({ error: 'Invalid date (expected YYYY-MM-DD).' });
+
+  if (!unlockAll && !entryId) {
+    return res.status(400).json({ error: 'Missing entryId.' });
+  }
+  if (!unlockAll) {
+    const entry = db.prepare(`SELECT id FROM entries WHERE id = ? AND user_id = ?`).get(entryId, req.user.id);
+    if (!entry) return res.status(404).json({ error: 'Entry not found.' });
   }
 
-  if (locked) {
-    if (!req.user.day_lock_enabled || !req.user.day_lock_hash) {
-      return res.status(400).json({ error: 'Set a day-lock password first.', needsPassword: true });
-    }
-    const nowIso = new Date().toISOString();
-    db.prepare(`INSERT OR IGNORE INTO locked_dates (user_id, date_key, created_at) VALUES (?, ?, ?)`).run(
-      req.user.id,
-      dateKey,
+  const check = await verifyDayLockPassword(req.user, password, req);
+  if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
+
+  const nowIso = new Date().toISOString();
+  if (unlockAll) {
+    const lockedRows = db.prepare(`SELECT entry_id FROM locked_entries WHERE user_id = ?`).all(req.user.id);
+    const ins = db.prepare(`INSERT OR IGNORE INTO session_unlocked_entries (session_id, entry_id, unlocked_at) VALUES (?, ?, ?)`);
+    for (const r of lockedRows) ins.run(req.session.id, r.entry_id, nowIso);
+    logAudit(req.user.id, 'ENTRY_LOCK_UNLOCKED_ALL', req.session.device_label, req);
+  } else {
+    db.prepare(`INSERT OR IGNORE INTO session_unlocked_entries (session_id, entry_id, unlocked_at) VALUES (?, ?, ?)`).run(
+      req.session.id,
+      entryId,
       nowIso
     );
-    // Immediately lock it in this session so user sees the lock take effect right away
-    db.prepare(`DELETE FROM session_unlocked_dates WHERE session_id = ? AND date_key = ?`).run(req.session.id, dateKey);
-    logAudit(req.user.id, 'DAY_LOCK_ENABLED', dateKey, req);
-  } else {
-    const unlockedNow = db
-      .prepare(`SELECT 1 FROM session_unlocked_dates WHERE session_id = ? AND date_key = ?`)
-      .get(req.session.id, dateKey);
-    if (!unlockedNow) {
-      const check = await verifyDayLockPassword(req.user, password, req);
-      if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
-    }
-    db.prepare(`DELETE FROM locked_dates WHERE user_id = ? AND date_key = ?`).run(req.user.id, dateKey);
-    db.prepare(`DELETE FROM session_unlocked_dates WHERE session_id = ? AND date_key = ?`).run(req.session.id, dateKey);
-    logAudit(req.user.id, 'DAY_LOCK_DISABLED', dateKey, req);
+    logAudit(req.user.id, 'ENTRY_LOCK_UNLOCKED', entryId, req);
   }
 
   const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
   const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
   return res.json({ ok: true, user: safeUser(updated, session) });
+});
+
+router.post('/security/entry-lock/relock', (req, res) => {
+  const entryId = String(req.body?.entryId || '').trim();
+  if (entryId) {
+    db.prepare(`DELETE FROM session_unlocked_entries WHERE session_id = ? AND entry_id = ?`).run(req.session.id, entryId);
+  } else {
+    db.prepare(`DELETE FROM session_unlocked_entries WHERE session_id = ?`).run(req.session.id);
+  }
+  const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
+  const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
+  return res.json({ ok: true, user: safeUser(updated, session) });
+});
+
+router.get('/security/day-lock', (req, res) => {
+  const user = db.prepare(`SELECT day_lock_hash, day_lock_enabled, email, google_email FROM users WHERE id = ?`).get(req.user.id);
+  const lockedEntryIds = db
+    .prepare(`SELECT entry_id FROM locked_entries WHERE user_id = ? ORDER BY created_at ASC`)
+    .all(req.user.id)
+    .map((r) => r.entry_id);
+  const unlockedEntryIds = db
+    .prepare(`SELECT entry_id FROM session_unlocked_entries WHERE session_id = ? ORDER BY unlocked_at ASC`)
+    .all(req.session.id)
+    .map((r) => r.entry_id);
+  return res.json({
+    hasPassword: Boolean(user?.day_lock_enabled && user?.day_lock_hash),
+    lockedDates: [],
+    unlockedDates: [],
+    lockedEntryIds,
+    unlockedEntryIds,
+    mail: getMailStatus(),
+    recoveryEmail: maskEmail(user?.email || user?.google_email || ''),
+    hasRecoveryEmail: Boolean(user?.email || user?.google_email),
+  });
+});
+
+router.post('/security/day-lock/password', handleSetEntryLockPassword);
+
+router.post('/security/day-lock/toggle', (_req, res) => {
+  return res.status(400).json({ error: 'Locks are now per-entry instead of per-day. Use /api/security/entry-lock/toggle.' });
 });
 
 router.post('/security/day-lock/unlock', async (req, res) => {
@@ -207,40 +287,31 @@ router.post('/security/day-lock/unlock', async (req, res) => {
   if (!check.ok) return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
 
   const nowIso = new Date().toISOString();
+  const ins = db.prepare(`INSERT OR IGNORE INTO session_unlocked_entries (session_id, entry_id, unlocked_at) VALUES (?, ?, ?)`);
   if (unlockAll) {
-    const lockedRows = db.prepare(`SELECT date_key FROM locked_dates WHERE user_id = ?`).all(req.user.id);
-    const ins = db.prepare(`INSERT OR IGNORE INTO session_unlocked_dates (session_id, date_key, unlocked_at) VALUES (?, ?, ?)`);
-    for (const r of lockedRows) ins.run(req.session.id, r.date_key, nowIso);
-    logAudit(req.user.id, 'DAY_LOCK_UNLOCKED_ALL', req.session.device_label, req);
+    const lockedRows = db.prepare(`SELECT entry_id FROM locked_entries WHERE user_id = ?`).all(req.user.id);
+    for (const r of lockedRows) ins.run(req.session.id, r.entry_id, nowIso);
   } else {
-    db.prepare(`INSERT OR IGNORE INTO session_unlocked_dates (session_id, date_key, unlocked_at) VALUES (?, ?, ?)`).run(
-      req.session.id,
-      dateKey,
-      nowIso
-    );
-    logAudit(req.user.id, 'DAY_LOCK_UNLOCKED', dateKey, req);
+    const rows = db
+      .prepare(`SELECT id FROM entries WHERE user_id = ? AND substr(entry_date, 1, 10) = ?`)
+      .all(req.user.id, dateKey);
+    for (const r of rows) ins.run(req.session.id, r.id, nowIso);
   }
-
   const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
   const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
   return res.json({ ok: true, user: safeUser(updated, session) });
 });
 
 router.post('/security/day-lock/relock', (req, res) => {
-  const dateKey = String(req.body?.date || '').trim();
-  if (dateKey) {
-    if (!isValidDateKey(dateKey)) return res.status(400).json({ error: 'Invalid date.' });
-    db.prepare(`DELETE FROM session_unlocked_dates WHERE session_id = ? AND date_key = ?`).run(req.session.id, dateKey);
-  } else {
-    db.prepare(`DELETE FROM session_unlocked_dates WHERE session_id = ?`).run(req.session.id);
-  }
+  db.prepare(`DELETE FROM session_unlocked_entries WHERE session_id = ?`).run(req.session.id);
+  db.prepare(`DELETE FROM session_unlocked_dates WHERE session_id = ?`).run(req.session.id);
   const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
   const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
   return res.json({ ok: true, user: safeUser(updated, session) });
 });
 
 // Safe Email OTP Recovery — NEVER sends plaintext passwords!
-router.post('/security/day-lock/forgot', forgotLimiter, async (req, res) => {
+async function handleEntryLockForgot(req, res) {
   if (!isMailConfigured()) {
     return res.status(503).json({
       error: 'Email recovery is not configured on this server yet. Add SMTP_* (Gmail App Password) or RESEND_API_KEY to .env.',
@@ -272,17 +343,17 @@ router.post('/security/day-lock/forgot', forgotLimiter, async (req, res) => {
   try {
     await sendMail({
       to: recipient,
-      subject: 'Velvet Journal — Your Day-Lock Reset Code',
+      subject: 'Velvet Journal — Your Entry-Lock Reset Code',
       text:
         `Hello${req.user.name ? ` ${req.user.name}` : ''},\n\n` +
-        `Your 6-digit Velvet Journal day-lock reset code is: ${code}\n\n` +
+        `Your 6-digit Velvet Journal entry-lock reset code is: ${code}\n\n` +
         `This code expires in 10 minutes and can only be used once.\n` +
         `For your security, Velvet Journal never stores or emails your old password in plain text.\n\n` +
         `If you didn't request this, you can safely ignore this email.`,
       html:
         `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#161221;color:#f4f0ff;border-radius:14px;">` +
         `<h2 style="margin:0 0 10px;color:#b78aff;">Velvet Journal</h2>` +
-        `<p style="color:#d6cef0;line-height:1.5;">Use this one-time 6-digit code to set a new <strong>day-lock password</strong>:</p>` +
+        `<p style="color:#d6cef0;line-height:1.5;">Use this one-time 6-digit code to set a new <strong>entry-lock password</strong>:</p>` +
         `<div style="font-size:32px;letter-spacing:8px;font-weight:700;text-align:center;padding:16px;margin:16px 0;background:#241e35;border-radius:10px;color:#ffffff;">${code}</div>` +
         `<p style="font-size:13px;color:#a89ec9;">Expires in <strong>10 minutes</strong>. For your security, Velvet Journal never stores or emails your old password in plain text.</p>` +
         `</div>`,
@@ -295,16 +366,19 @@ router.post('/security/day-lock/forgot', forgotLimiter, async (req, res) => {
     });
   }
 
-  logAudit(req.user.id, 'DAY_LOCK_RESET_REQUESTED', maskEmail(recipient), req);
+  logAudit(req.user.id, 'ENTRY_LOCK_RESET_REQUESTED', maskEmail(recipient), req);
   return res.json({
     ok: true,
     maskedEmail: maskEmail(recipient),
     expiresInSec: 600,
     appPublicUrl: config.appPublicUrl,
   });
-});
+}
 
-router.post('/security/day-lock/reset', async (req, res) => {
+router.post('/security/entry-lock/forgot', forgotLimiter, handleEntryLockForgot);
+router.post('/security/day-lock/forgot', forgotLimiter, handleEntryLockForgot);
+
+async function handleEntryLockReset(req, res) {
   const code = String(req.body?.code || '').replace(/\s+/g, '');
   const newPassword = String(req.body?.newPassword || '');
   if (!/^\d{6}$/.test(code)) {
@@ -343,12 +417,15 @@ router.post('/security/day-lock/reset', async (req, res) => {
     req.user.id
   );
   resetDayLockFailures(req.user.id);
-  logAudit(req.user.id, 'DAY_LOCK_RESET_VIA_EMAIL', req.session.device_label, req);
+  logAudit(req.user.id, 'ENTRY_LOCK_RESET_VIA_EMAIL', req.session.device_label, req);
 
   const updated = db.prepare(`SELECT * FROM users WHERE id = ?`).get(req.user.id);
   const session = db.prepare(`SELECT * FROM sessions WHERE id = ?`).get(req.session.id);
   return res.json({ ok: true, user: safeUser(updated, session) });
-});
+}
+
+router.post('/security/entry-lock/reset', handleEntryLockReset);
+router.post('/security/day-lock/reset', handleEntryLockReset);
 
 // ---------------------------------------------------------------------------
 // Past-Date Edit Lock (Read-only review of past dates unless unlocked!)

@@ -1,4 +1,5 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { registerPlugin } from '@capacitor/core';
 import { Calendar, Globe, Lock, Menu, Plus, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react';
 import { api, isOfflineMode, setOnLockedHandler } from './api';
 import { signOutFirebase } from './firebase';
@@ -43,10 +44,14 @@ import type {
   User,
 } from './types';
 
+const NativeAppExit = registerPlugin<{ exitApp(): Promise<{ ok: boolean }> }>('AppExit');
+
 interface Toast {
   id: number;
   msg: string;
   isError?: boolean;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 function pad2(n: number) {
@@ -96,8 +101,10 @@ export const App: React.FC = () => {
   const [ideaModalOpen, setIdeaModalOpen] = useState(false);
   const [pinMode, setPinMode] = useState<'setup' | 'change-current' | 'change-new' | 'disable' | 'confirm-delete' | null>(null);
   const [dayLockModal, setDayLockModal] = useState<{
-    scope?: 'day_lock' | 'past_edit';
+    scope?: 'entry_lock' | 'day_lock' | 'past_edit';
     mode: DayLockModalMode;
+    entryId?: string | null;
+    entryTitle?: string | null;
     dateKey?: string | null;
   } | null>(null);
   const [pendingCurrentPin, setPendingCurrentPin] = useState('');
@@ -106,18 +113,132 @@ export const App: React.FC = () => {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const lastReminderDayRef = useRef<string>('');
+  const lastBackPressRef = useRef<number>(0);
+  const edgeSwipeRef = useRef<{ x: number; y: number; time: number; edge: 'left' | 'right' } | null>(null);
   const topSwipeRef = useRef<{ x: number; y: number; time: number; blocked: boolean } | null>(null);
   const TOP_VIEW_ORDER: Array<'entries' | 'calendar' | 'explore'> = ['entries', 'calendar', 'explore'];
 
+  const notify = useCallback(
+    (
+      msg: string,
+      isError = false,
+      opts?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+    ) => {
+      const id = Date.now() + Math.random();
+      setToasts((prev) => [
+        ...prev,
+        { id, msg, isError, actionLabel: opts?.actionLabel, onAction: opts?.onAction },
+      ]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((x) => x.id !== id));
+      }, opts?.durationMs ?? 3200);
+    },
+    []
+  );
+
+  // Unified mobile edge-swipe & Android back handler: walks back stack first,
+  // then exits cleanly on the second edge-swipe at root within 2.5 seconds.
+  const handleBackOrExit = useCallback((): boolean => {
+    if (pinMode) {
+      setPendingCurrentPin('');
+      setPinMode(null);
+      return true;
+    }
+    if (dayLockModal) {
+      setDayLockModal(null);
+      return true;
+    }
+    if (ideaModalOpen) {
+      setIdeaModalOpen(false);
+      return true;
+    }
+    if (tagModalOpen) {
+      setTagModalOpen(false);
+      setEditingTag(null);
+      setAttachTagToEntryId(null);
+      return true;
+    }
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return true;
+    }
+    if (mobileMenuOpen) {
+      setMobileMenuOpen(false);
+      return true;
+    }
+    // Allow CalendarView (or any subview) to close its open entry first
+    const backEv = new CustomEvent('vj:back', { cancelable: true });
+    window.dispatchEvent(backEv);
+    if (backEv.defaultPrevented) {
+      return true;
+    }
+    if (selectedEntryId) {
+      setSelectedEntryId(null);
+      return true;
+    }
+    if (activeView !== 'entries' && !(user?.pinEnabled && user?.isLocked)) {
+      setActiveView('entries');
+      setSelectedTagId(null);
+      setFilterDate(null);
+      setSelectedEntryId(null);
+      return true;
+    }
+    const nowMs = Date.now();
+    if (nowMs - lastBackPressRef.current <= 2500) {
+      lastBackPressRef.current = 0;
+      return false;
+    }
+    lastBackPressRef.current = nowMs;
+    notify('Swipe back again to exit (1/2)', false, { durationMs: 2500 });
+    return true;
+  }, [
+    pinMode,
+    dayLockModal,
+    ideaModalOpen,
+    tagModalOpen,
+    settingsOpen,
+    mobileMenuOpen,
+    selectedEntryId,
+    activeView,
+    user?.pinEnabled,
+    user?.isLocked,
+    notify,
+  ]);
+
+  useEffect(() => {
+    const win = window as unknown as { __vjHandleBack?: () => boolean };
+    win.__vjHandleBack = handleBackOrExit;
+    return () => {
+      if (win.__vjHandleBack === handleBackOrExit) delete win.__vjHandleBack;
+    };
+  }, [handleBackOrExit]);
+
   const handleBodyTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (window.innerWidth > 720 || e.touches.length !== 1) {
+      edgeSwipeRef.current = null;
+      topSwipeRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    // Corner / screen-edge swipe (left or right edge <= 24px) handles back & app exit
+    if (t.clientX <= 24 || t.clientX >= window.innerWidth - 24) {
+      edgeSwipeRef.current = {
+        x: t.clientX,
+        y: t.clientY,
+        time: Date.now(),
+        edge: t.clientX <= 24 ? 'left' : 'right',
+      };
+      topSwipeRef.current = null;
+      return;
+    }
+    edgeSwipeRef.current = null;
     if (
-      window.innerWidth > 720 ||
       settingsOpen ||
       tagModalOpen ||
       ideaModalOpen ||
       dayLockModal ||
       pinMode ||
-      e.touches.length !== 1 ||
+      selectedEntryId ||
       (activeView !== 'entries' && activeView !== 'calendar' && activeView !== 'explore')
     ) {
       topSwipeRef.current = null;
@@ -147,11 +268,30 @@ export const App: React.FC = () => {
       }
       el = el.parentElement;
     }
-    const t = e.touches[0];
     topSwipeRef.current = { x: t.clientX, y: t.clientY, time: Date.now(), blocked };
   };
 
   const handleBodyTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const edgeStart = edgeSwipeRef.current;
+    edgeSwipeRef.current = null;
+    if (edgeStart && e.changedTouches.length === 1 && Date.now() - edgeStart.time <= 700) {
+      const t = e.changedTouches[0];
+      const dx = t.clientX - edgeStart.x;
+      const dy = t.clientY - edgeStart.y;
+      const inward = edgeStart.edge === 'left' ? dx : -dx;
+      if (inward >= 60 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        const handled = handleBackOrExit();
+        if (!handled) {
+          if (isCapacitorAndroidApp()) {
+            void NativeAppExit.exitApp().catch(() => {});
+          } else {
+            notify('Use your browser tab close or home button to exit.');
+          }
+        }
+        return;
+      }
+    }
+
     const start = topSwipeRef.current;
     topSwipeRef.current = null;
     if (!start || start.blocked || e.changedTouches.length !== 1) return;
@@ -174,14 +314,6 @@ export const App: React.FC = () => {
       if (prev === 'entries') setSelectedTagId(null);
     }
   };
-
-  const notify = useCallback((msg: string, isError = false) => {
-    const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, msg, isError }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((x) => x.id !== id));
-    }, 3200);
-  }, []);
 
   // Live online / offline detector banner + auto-close mobile drawer on breakpoint resize
   useEffect(() => {
@@ -374,6 +506,7 @@ export const App: React.FC = () => {
     async (reason = 'manual') => {
       const hasAnyLock = Boolean(
         user?.pinEnabled ||
+          (user?.unlockedEntryIds || []).length > 0 ||
           (user?.unlockedDates || []).length > 0 ||
           user?.pastEditUnlocked
       );
@@ -395,7 +528,7 @@ export const App: React.FC = () => {
         if (res.user) {
           setUser(res.user);
         } else if (user.pinEnabled) {
-          setUser((prev) => (prev ? { ...prev, isLocked: true, unlockedDates: [], pastEditUnlocked: false } : prev));
+          setUser((prev) => (prev ? { ...prev, isLocked: true, unlockedEntryIds: [], unlockedDates: [], pastEditUnlocked: false } : prev));
         }
         if (!user.pinEnabled) {
           await refreshAll();
@@ -414,6 +547,7 @@ export const App: React.FC = () => {
     if (!user) return;
     const hasUnlockedProtection = Boolean(
       (user.pinEnabled && !user.isLocked) ||
+        (user.unlockedEntryIds || []).length > 0 ||
         (user.unlockedDates || []).length > 0 ||
         Boolean(user.pastEditLockEnabled && user.pastEditUnlocked)
     );
@@ -627,6 +761,75 @@ export const App: React.FC = () => {
     setEntries((prev) => prev.filter((e) => e.id !== id));
     setAllEntriesForCal((prev) => prev.filter((e) => e.id !== id));
     if (selectedEntryId === id) setSelectedEntryId(null);
+  };
+
+  const handleEntryDeleted = (entry: Entry, permanent: boolean) => {
+    if (permanent) {
+      notify('Entry permanently deleted');
+      return;
+    }
+    notify('Moved to Deleted', false, {
+      actionLabel: 'Undo',
+      durationMs: 7500,
+      onAction: () => {
+        void api
+          .restoreEntry(entry.id)
+          .then(async () => {
+            await refreshAll();
+            setSelectedEntryId(entry.id);
+            notify('Entry restored');
+          })
+          .catch((err) => {
+            notify(err instanceof Error ? err.message : 'Could not restore entry', true);
+          });
+      },
+    });
+  };
+
+  const handleLockEntry = async (entry: Entry) => {
+    if (!(user?.entryLockEnabled || user?.dayLockEnabled)) {
+      setDayLockModal({ scope: 'entry_lock', mode: 'setup', entryId: entry.id, entryTitle: entry.title });
+      return;
+    }
+    try {
+      const res = await api.toggleEntryLock(entry.id, true);
+      setUser(res.user);
+      await refreshAll();
+      notify('Entry locked');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not lock entry', true);
+    }
+  };
+
+  const handleUnlockEntry = (entry: Entry) => {
+    setDayLockModal({ scope: 'entry_lock', mode: 'unlock', entryId: entry.id, entryTitle: entry.title });
+  };
+
+  const handleRelockEntry = async (entry: Entry) => {
+    try {
+      const res = await api.relockEntries(entry.id);
+      setUser(res.user);
+      await refreshAll();
+      notify('Entry re-locked');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not re-lock entry', true);
+    }
+  };
+
+  const handleRemoveEntryLock = async (entry: Entry) => {
+    const isSessionUnlocked = (user?.unlockedEntryIds || []).includes(entry.id);
+    if (isSessionUnlocked) {
+      try {
+        const res = await api.toggleEntryLock(entry.id, false);
+        setUser(res.user);
+        await refreshAll();
+        notify('Lock removed from entry');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not remove lock', true);
+      }
+    } else {
+      setDayLockModal({ scope: 'entry_lock', mode: 'disable-entry', entryId: entry.id, entryTitle: entry.title });
+    }
   };
 
   const handleSaveTag = async (payload: { name: string; color: string }, id?: string) => {
@@ -863,6 +1066,8 @@ export const App: React.FC = () => {
             onThisDay={onThisDay}
             tags={tags}
             settings={settings}
+            lockedEntryIds={user.lockedEntryIds || []}
+            unlockedEntryIds={user.unlockedEntryIds || []}
             pastEditLockEnabled={Boolean(user.pastEditLockEnabled)}
             pastEditUnlocked={Boolean(user.pastEditUnlocked)}
             onUnlockPastEdit={() => setDayLockModal({ scope: 'past_edit', mode: 'unlock' })}
@@ -879,13 +1084,18 @@ export const App: React.FC = () => {
             onEntryUpdated={handleEntryUpdated}
             onEntryDuplicated={handleEntryDuplicated}
             onEntryRemoved={handleEntryRemoved}
+            onEntryDeleted={handleEntryDeleted}
             onRefreshAll={refreshAll}
             onOpenCreateTag={() => {
               setEditingTag(null);
               setAttachTagToEntryId(selectedEntryId);
               setTagModalOpen(true);
             }}
-            onUnlockDay={(dk) => setDayLockModal({ mode: 'unlock', dateKey: dk })}
+            onLockEntry={(entry) => void handleLockEntry(entry)}
+            onUnlockEntry={handleUnlockEntry}
+            onRelockEntry={(entry) => void handleRelockEntry(entry)}
+            onRemoveEntryLock={(entry) => void handleRemoveEntryLock(entry)}
+            onForgotEntryLock={() => setDayLockModal({ scope: 'entry_lock', mode: 'forgot' })}
             onNotify={notify}
             filterDateLabel={filterDate}
             onClearFilterDate={() => setFilterDate(null)}
@@ -898,57 +1108,22 @@ export const App: React.FC = () => {
             entries={allEntriesForCal}
             tags={tags}
             settings={settings}
-            lockedDates={user.lockedDates || []}
-            unlockedDates={user.unlockedDates || []}
+            lockedEntryIds={user.lockedEntryIds || []}
+            unlockedEntryIds={user.unlockedEntryIds || []}
             pastEditLockEnabled={Boolean(user.pastEditLockEnabled)}
             pastEditUnlocked={Boolean(user.pastEditUnlocked)}
             onUpdateSettings={handleUpdateSettings}
             onCreateEntryForDate={async (dateKey) => handleCreateEntry({ initialDate: dateKey })}
-            onLockDay={async (dk) => {
-              if (!user.dayLockEnabled) {
-                setDayLockModal({ mode: 'setup', dateKey: dk });
-                return;
-              }
-              try {
-                const res = await api.toggleDayLock(dk, true);
-                setUser(res.user);
-                await refreshAll();
-                notify(`${dk} locked`);
-              } catch (err) {
-                notify(err instanceof Error ? err.message : 'Could not lock day', true);
-              }
-            }}
-            onUnlockDay={(dk) => setDayLockModal({ mode: 'unlock', dateKey: dk })}
-            onRelockDay={async (dk) => {
-              try {
-                const res = await api.relockDays(dk);
-                setUser(res.user);
-                await refreshAll();
-                notify(`${dk} re-locked`);
-              } catch (err) {
-                notify(err instanceof Error ? err.message : 'Could not re-lock day', true);
-              }
-            }}
-            onRemoveDayLock={async (dk) => {
-              const isSessionUnlocked = (user.unlockedDates || []).includes(dk);
-              if (isSessionUnlocked) {
-                try {
-                  const res = await api.toggleDayLock(dk, false);
-                  setUser(res.user);
-                  await refreshAll();
-                  notify(`Lock removed from ${dk}`);
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Could not remove lock', true);
-                }
-              } else {
-                setDayLockModal({ mode: 'disable-date', dateKey: dk });
-              }
-            }}
-            onForgotDayLock={() => setDayLockModal({ scope: 'day_lock', mode: 'forgot' })}
+            onLockEntry={(entry) => void handleLockEntry(entry)}
+            onUnlockEntry={handleUnlockEntry}
+            onRelockEntry={(entry) => void handleRelockEntry(entry)}
+            onRemoveEntryLock={(entry) => void handleRemoveEntryLock(entry)}
+            onForgotEntryLock={() => setDayLockModal({ scope: 'entry_lock', mode: 'forgot' })}
             onUnlockPastEdit={() => setDayLockModal({ scope: 'past_edit', mode: 'unlock' })}
             onEntryUpdated={handleEntryUpdated}
             onEntryDuplicated={handleEntryDuplicated}
             onEntryRemoved={handleEntryRemoved}
+            onEntryDeleted={handleEntryDeleted}
             onRefreshAll={refreshAll}
             onOpenCreateTag={() => {
               setEditingTag(null);
@@ -1091,17 +1266,17 @@ export const App: React.FC = () => {
           setPinMode('change-current');
         }}
         onOpenPinDisable={() => setPinMode('disable')}
-        onOpenDayLockSetup={() => setDayLockModal({ scope: 'day_lock', mode: 'setup' })}
-        onOpenDayLockChange={() => setDayLockModal({ scope: 'day_lock', mode: 'change' })}
-        onOpenDayLockForgot={() => setDayLockModal({ scope: 'day_lock', mode: 'forgot' })}
+        onOpenDayLockSetup={() => setDayLockModal({ scope: 'entry_lock', mode: 'setup' })}
+        onOpenDayLockChange={() => setDayLockModal({ scope: 'entry_lock', mode: 'change' })}
+        onOpenDayLockForgot={() => setDayLockModal({ scope: 'entry_lock', mode: 'forgot' })}
         onRelockAllDays={async () => {
           try {
-            const res = await api.relockDays();
+            const res = await api.relockEntries();
             setUser(res.user);
             await refreshAll();
-            notify('All locked days re-locked');
+            notify('All locked entries re-locked');
           } catch (err) {
-            notify(err instanceof Error ? err.message : 'Could not re-lock days', true);
+            notify(err instanceof Error ? err.message : 'Could not re-lock entries', true);
           }
         }}
         onOpenPastEditSetup={() => setDayLockModal({ scope: 'past_edit', mode: 'setup' })}
@@ -1142,11 +1317,19 @@ export const App: React.FC = () => {
 
       {dayLockModal && (
         <DayLockModal
-          scope={dayLockModal.scope || 'day_lock'}
+          scope={dayLockModal.scope || 'entry_lock'}
           mode={dayLockModal.mode}
+          entryId={dayLockModal.entryId}
+          entryTitle={dayLockModal.entryTitle}
           dateKey={dayLockModal.dateKey}
           onSwitchMode={(nextMode) =>
-            setDayLockModal((prev) => ({ scope: prev?.scope || 'day_lock', mode: nextMode, dateKey: prev?.dateKey }))
+            setDayLockModal((prev) => ({
+              scope: prev?.scope || 'entry_lock',
+              mode: nextMode,
+              entryId: prev?.entryId,
+              entryTitle: prev?.entryTitle,
+              dateKey: prev?.dateKey,
+            }))
           }
           onClose={() => setDayLockModal(null)}
           onSuccess={async (updatedUser, message) => {
@@ -1206,7 +1389,20 @@ export const App: React.FC = () => {
       <div className="toast-container">
         {toasts.map((toast) => (
           <div key={toast.id} className={`toast-item ${toast.isError ? 'error' : ''}`}>
-            {toast.msg}
+            <span>{toast.msg}</span>
+            {toast.actionLabel && toast.onAction && (
+              <button
+                type="button"
+                className="toast-action-btn"
+                onClick={() => {
+                  const fn = toast.onAction;
+                  setToasts((prev) => prev.filter((x) => x.id !== toast.id));
+                  fn?.();
+                }}
+              >
+                {toast.actionLabel}
+              </button>
+            )}
           </div>
         ))}
       </div>

@@ -183,6 +183,20 @@ db.exec(`
     PRIMARY KEY (session_id, date_key)
   );
 
+  CREATE TABLE IF NOT EXISTS locked_entries (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, entry_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS session_unlocked_entries (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    unlocked_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, entry_id)
+  );
+
   CREATE TABLE IF NOT EXISTS lock_reset_tokens (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -230,7 +244,38 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
   CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
   CREATE INDEX IF NOT EXISTS idx_audit_user_time ON audit_logs(user_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_locked_entries_user ON locked_entries(user_id);
+  CREATE INDEX IF NOT EXISTS idx_session_unlocked_entries_session ON session_unlocked_entries(session_id);
 `);
+
+// One-time safe migration: convert any legacy per-day locks into individual per-entry locks
+const legacyLockedDates = db.prepare(`SELECT user_id, date_key, created_at FROM locked_dates`).all();
+if (legacyLockedDates.length > 0) {
+  const insLocked = db.prepare(
+    `INSERT OR IGNORE INTO locked_entries (user_id, entry_id, created_at) VALUES (?, ?, ?)`
+  );
+  const findEntries = db.prepare(
+    `SELECT id FROM entries WHERE user_id = ? AND substr(entry_date, 1, 10) = ?`
+  );
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const row of legacyLockedDates) {
+      for (const en of findEntries.all(row.user_id, row.date_key)) {
+        insLocked.run(row.user_id, en.id, row.created_at);
+      }
+    }
+    db.exec(`DELETE FROM locked_dates;`);
+    db.exec(`DELETE FROM session_unlocked_dates;`);
+    db.exec('COMMIT;');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {
+      // ignore rollback error
+    }
+    console.error('Failed migrating locked_dates to locked_entries:', err.message);
+  }
+}
 
 // Safe migrations for Google OAuth subject & avatar
 const userCols = db.prepare(`PRAGMA table_info(users)`).all().map((c) => c.name);
@@ -626,19 +671,20 @@ function createFreshUser({ email = null, passwordHash = null, name = '', isGuest
 
 function safeUser(user, session = null) {
   if (!user) return null;
-  const lockedDates = db
-    .prepare(`SELECT date_key FROM locked_dates WHERE user_id = ? ORDER BY date_key ASC`)
+  const lockedEntryIds = db
+    .prepare(`SELECT entry_id FROM locked_entries WHERE user_id = ? ORDER BY created_at ASC`)
     .all(user.id)
-    .map((r) => r.date_key);
-  const unlockedDates = session
+    .map((r) => r.entry_id);
+  const unlockedEntryIds = session
     ? db
-        .prepare(`SELECT date_key FROM session_unlocked_dates WHERE session_id = ? ORDER BY date_key ASC`)
+        .prepare(`SELECT entry_id FROM session_unlocked_entries WHERE session_id = ? ORDER BY unlocked_at ASC`)
         .all(session.id)
-        .map((r) => r.date_key)
+        .map((r) => r.entry_id)
     : [];
   const webauthnCredentialCount = db
     .prepare(`SELECT COUNT(*) AS cnt FROM webauthn_credentials WHERE user_id = ?`)
     .get(user.id).cnt;
+  const entryLockActive = Boolean(user.day_lock_enabled && user.day_lock_hash);
   return {
     id: user.id,
     email: user.email,
@@ -652,11 +698,14 @@ function safeUser(user, session = null) {
     googlePicture: user.google_picture || null,
     role: user.role === 'admin' ? 'admin' : 'user',
     pinEnabled: Boolean(user.pin_enabled),
-    dayLockEnabled: Boolean(user.day_lock_enabled && user.day_lock_hash),
+    entryLockEnabled: entryLockActive,
+    dayLockEnabled: entryLockActive,
     pastEditLockEnabled: Boolean(user.past_edit_lock_enabled && user.past_edit_lock_hash),
     pastEditUnlocked: session ? Boolean(session.past_edit_unlocked) : false,
-    lockedDates,
-    unlockedDates,
+    lockedEntryIds,
+    unlockedEntryIds,
+    lockedDates: [],
+    unlockedDates: [],
     webauthnEnabled: Boolean(user.webauthn_enabled && webauthnCredentialCount > 0),
     webauthnCredentialCount,
     hasPassword: Boolean(user.password_hash),

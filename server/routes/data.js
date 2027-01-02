@@ -22,7 +22,7 @@ const {
 } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
 const { hasValidMagicBytes } = require('../security');
-const { getLockedDateSet, getUnlockedDateSet, entryDateKey } = require('../dayLock');
+const { getLockedEntrySet, getUnlockedEntrySet } = require('../dayLock');
 
 const router = express.Router();
 router.use(requireAuth, requireUnlocked);
@@ -38,12 +38,9 @@ function getAllActiveEntries(userId, sessionId = null) {
   const rows = db
     .prepare(`SELECT * FROM entries WHERE user_id = ? AND deleted_at IS NULL ORDER BY entry_date DESC`)
     .all(userId);
-  const lockedSet = getLockedDateSet(userId);
-  const unlockedSet = getUnlockedDateSet(sessionId);
-  const visible = rows.filter((r) => {
-    const dk = entryDateKey(r.entry_date);
-    return !(lockedSet.has(dk) && !unlockedSet.has(dk));
-  });
+  const lockedSet = getLockedEntrySet(userId);
+  const unlockedSet = getUnlockedEntrySet(sessionId);
+  const visible = rows.filter((r) => !(lockedSet.has(r.id) && !unlockedSet.has(r.id)));
   return hydrateEntries(visible);
 }
 

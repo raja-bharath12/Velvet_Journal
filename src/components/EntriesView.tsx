@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { ExternalLink, FileText, Flame, Globe, History, Lock, Mic, Pin, Plus, Star, Trash2, Unlock, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, ExternalLink, FileText, Flame, Globe, History, Lock, Mic, Pin, Plus, Star, Trash2, Unlock, X } from 'lucide-react';
 import { api } from '../api';
 import { t } from '../constants';
 import type { Entry, HistoricalEvent, Settings, Tag } from '../types';
+import { ConfirmModal } from './ConfirmModal';
 import { MoodIcon } from './MoodIcon';
 import { RichEntryEditor } from './RichEntryEditor';
 
@@ -13,6 +14,8 @@ interface EntriesViewProps {
   onThisDay: Entry[];
   tags: Tag[];
   settings: Settings;
+  lockedEntryIds: string[];
+  unlockedEntryIds: string[];
   pastEditLockEnabled?: boolean;
   pastEditUnlocked?: boolean;
   onUnlockPastEdit?: () => void;
@@ -23,9 +26,14 @@ interface EntriesViewProps {
   onEntryUpdated: (entry: Entry) => void;
   onEntryDuplicated: (entry: Entry) => void;
   onEntryRemoved: (id: string) => void;
+  onEntryDeleted: (entry: Entry, permanent: boolean) => void;
   onRefreshAll: () => Promise<void>;
   onOpenCreateTag: () => void;
-  onUnlockDay: (dateKey: string) => void;
+  onLockEntry: (entry: Entry) => void;
+  onUnlockEntry: (entry: Entry) => void;
+  onRelockEntry: (entry: Entry) => void;
+  onRemoveEntryLock: (entry: Entry) => void;
+  onForgotEntryLock: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
   filterDateLabel?: string | null;
   onClearFilterDate?: () => void;
@@ -74,6 +82,8 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   onThisDay,
   tags,
   settings,
+  lockedEntryIds,
+  unlockedEntryIds,
   pastEditLockEnabled = false,
   pastEditUnlocked = false,
   onUnlockPastEdit,
@@ -84,19 +94,45 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   onEntryUpdated,
   onEntryDuplicated,
   onEntryRemoved,
+  onEntryDeleted,
   onRefreshAll,
   onOpenCreateTag,
-  onUnlockDay,
+  onLockEntry,
+  onUnlockEntry,
+  onRelockEntry,
+  onRemoveEntryLock,
+  onForgotEntryLock,
   onNotify,
   filterDateLabel,
   onClearFilterDate,
 }) => {
-  const selected = entries.find((e) => e.id === selectedEntryId) || null;
+  const selectedIndex = entries.findIndex((e) => e.id === selectedEntryId);
+  const selected = selectedIndex >= 0 ? entries[selectedIndex] : null;
+  const lockedSet = new Set(lockedEntryIds || []);
+  const unlockedSet = new Set(unlockedEntryIds || []);
   const [historyEvents, setHistoryEvents] = useState<HistoricalEvent[]>([]);
   const [historyIdx, setHistoryIdx] = useState(0);
   const [historyErr, setHistoryErr] = useState(false);
   const [hideHistory, setHideHistory] = useState(false);
+  const [slideDir, setSlideDir] = useState<'next' | 'prev' | null>(null);
+  const [emptyTrashConfirmOpen, setEmptyTrashConfirmOpen] = useState(false);
+  const [emptyTrashBusy, setEmptyTrashBusy] = useState(false);
+  const lockedSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const lang = settings.language;
+
+  const backwardCount = selectedIndex >= 0 ? selectedIndex : 0;
+  const forwardCount = selectedIndex >= 0 ? Math.max(0, entries.length - 1 - selectedIndex) : 0;
+
+  const navigateByDelta = (delta: -1 | 1) => {
+    if (selectedIndex < 0) return;
+    const nextIdx = selectedIndex + delta;
+    if (nextIdx < 0 || nextIdx >= entries.length) {
+      onNotify(delta < 0 ? 'First entry — no previous entry' : 'Last entry — no next entry');
+      return;
+    }
+    setSlideDir(delta > 0 ? 'next' : 'prev');
+    onSelectEntry(entries[nextIdx].id);
+  };
 
   useEffect(() => {
     if (mode !== 'feed') return;
@@ -109,16 +145,19 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
       .catch(() => setHistoryErr(true));
   }, [mode]);
 
-  const handleEmptyTrash = async () => {
+  const handleEmptyTrashConfirm = async () => {
     if (entries.length === 0) return;
-    if (!window.confirm('Permanently delete all entries in trash?')) return;
+    setEmptyTrashBusy(true);
     try {
       await api.emptyTrash();
+      setEmptyTrashConfirmOpen(false);
       onSelectEntry(null);
       await onRefreshAll();
       onNotify('Trash emptied');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not empty trash', true);
+    } finally {
+      setEmptyTrashBusy(false);
     }
   };
 
@@ -144,7 +183,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
         <div className="main-header-actions">
           {mode === 'deleted' ? (
             entries.length > 0 && (
-              <button type="button" className="btn btn-sm btn-danger" onClick={() => void handleEmptyTrash()}>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => setEmptyTrashConfirmOpen(true)}>
                 <Trash2 size={14} /> Empty trash
               </button>
             )
@@ -268,44 +307,98 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
               </div>
             ) : (
               entries.map((entry) => {
-                if (entry.isDayLocked) {
-                  const dk = entry.entryDate.slice(0, 10);
+                const isProtected = lockedSet.has(entry.id);
+                const isLocked = Boolean(entry.isEntryLocked || entry.isDayLocked || (isProtected && !unlockedSet.has(entry.id)));
+                const isSessionUnlocked = isProtected && unlockedSet.has(entry.id);
+                if (isLocked) {
                   return (
-                    <button
+                    <div
                       key={entry.id}
-                      type="button"
-                      className="entry-card locked-card"
-                      onClick={() => onUnlockDay(dk)}
+                      role="button"
+                      tabIndex={0}
+                      className={`entry-card locked-card ${entry.id === selectedEntryId ? 'selected' : ''}`}
+                      onClick={() => {
+                        setSlideDir(null);
+                        onSelectEntry(entry.id);
+                      }}
+                      onKeyDown={(ev) => {
+                        if (ev.key === 'Enter' || ev.key === ' ') {
+                          ev.preventDefault();
+                          setSlideDir(null);
+                          onSelectEntry(entry.id);
+                        }
+                      }}
                     >
                       <div className="entry-card-top">
                         <span className="entry-card-date">
                           <Lock size={12} style={{ color: 'var(--accent)' }} />
                           {formatCardDate(entry.entryDate, settings)}
                         </span>
+                        <button
+                          type="button"
+                          className="entry-card-lock-btn"
+                          title="Unlock entry"
+                          aria-label="Unlock entry"
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            onUnlockEntry(entry);
+                          }}
+                        >
+                          <Unlock size={13} />
+                        </button>
                       </div>
                       <p className="entry-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <Lock size={13} style={{ color: 'var(--accent)' }} /> Locked day
+                        <Lock size={13} style={{ color: 'var(--accent)' }} /> Locked entry
                       </p>
-                      <p className="entry-card-excerpt">Unlock {dk} with your day-lock password to read.</p>
-                    </button>
+                      <p className="entry-card-excerpt">Unlock this entry with your lock password to read.</p>
+                    </div>
                   );
                 }
                 const auds = entry.attachments.filter((a) => a.kind === 'audio' || a.mimeType.startsWith('audio/'));
                 return (
-                  <button
+                  <div
                     key={entry.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     className={`entry-card ${entry.id === selectedEntryId ? 'selected' : ''}`}
-                    onClick={() => onSelectEntry(entry.id)}
+                    onClick={() => {
+                      setSlideDir(null);
+                      onSelectEntry(entry.id);
+                    }}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        setSlideDir(null);
+                        onSelectEntry(entry.id);
+                      }
+                    }}
                   >
                     <div className="entry-card-top">
                       <span className="entry-card-date">
                         {entry.isPinned && <Pin size={12} style={{ color: 'var(--accent)' }} />}
                         {entry.isFavorite && <Star size={12} fill="var(--accent)" style={{ color: 'var(--accent)' }} />}
+                        {isSessionUnlocked && <Unlock size={12} style={{ color: 'var(--accent)' }} />}
                         {auds.length > 0 && <Mic size={12} style={{ color: 'var(--accent)' }} />}
                         {formatCardDate(entry.entryDate, settings)}
                       </span>
-                      {settings.trackMood && entry.mood && <MoodIcon mood={entry.mood} styleIndex={settings.moodStyle} size={20} />}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        {settings.trackMood && entry.mood && <MoodIcon mood={entry.mood} styleIndex={settings.moodStyle} size={20} />}
+                        {mode !== 'deleted' && (
+                          <button
+                            type="button"
+                            className={`entry-card-lock-btn ${isSessionUnlocked ? 'active' : ''}`}
+                            title={isSessionUnlocked ? 'Re-lock entry' : 'Lock this entry'}
+                            aria-label={isSessionUnlocked ? 'Re-lock entry' : 'Lock this entry'}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              if (isSessionUnlocked) onRelockEntry(entry);
+                              else onLockEntry(entry);
+                            }}
+                          >
+                            <Lock size={12.5} />
+                          </button>
+                        )}
+                      </span>
                     </div>
                     {entry.title && <p className="entry-card-title">{entry.title}</p>}
                     <p className="entry-card-excerpt">{entry.body || (auds.length > 0 ? 'Voice note attached' : 'Start writing…')}</p>
@@ -321,7 +414,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                         ))}
                       </div>
                     )}
-                  </button>
+                  </div>
                 );
               })
             )}
@@ -338,23 +431,86 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
               <p>
                 {mode === 'deleted'
                   ? 'Open an entry to read it before you restore it or delete it for good.'
-                  : 'Select an entry or start a new rich-text note with mood, photos, or voice notes. Everything saves automatically.'}
+                  : 'Select an entry or start a new rich-text note with mood or voice notes. Everything saves automatically.'}
               </p>
             </div>
           </div>
-        ) : selected.isDayLocked ? (
-          <div className="editor-pane cal-empty-actions">
-            <div className="locked-day-panel">
-              <div className="locked-day-icon">
-                <Lock size={34} />
+        ) : Boolean(selected.isEntryLocked || selected.isDayLocked || (lockedSet.has(selected.id) && !unlockedSet.has(selected.id))) ? (
+          <div
+            className="editor-pane"
+            onTouchStart={(e) => {
+              if (e.touches.length !== 1) return;
+              const touch = e.touches[0];
+              if (touch.clientX <= 24 || touch.clientX >= window.innerWidth - 24) return;
+              lockedSwipeRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+            }}
+            onTouchEnd={(e) => {
+              const start = lockedSwipeRef.current;
+              lockedSwipeRef.current = null;
+              if (!start || e.changedTouches.length !== 1 || Date.now() - start.time > 700) return;
+              const touch = e.changedTouches[0];
+              const dx = touch.clientX - start.x;
+              const dy = touch.clientY - start.y;
+              if (Math.abs(dx) < 58 || Math.abs(dx) <= Math.abs(dy) * 1.55) return;
+              navigateByDelta(dx < 0 ? 1 : -1);
+            }}
+          >
+            <div className="rich-toolbar">
+              <div className="rich-toolbar-scroll">
+                <button type="button" className="tb-btn" onClick={() => onSelectEntry(null)} title="Back">
+                  <ChevronLeft size={15} />
+                </button>
+                <span style={{ fontSize: 12.5, color: 'var(--text-muted)', paddingLeft: 4 }}>
+                  {formatCardDate(selected.entryDate, settings)}
+                </span>
               </div>
-              <h2>{selected.entryDate.slice(0, 10)} is locked</h2>
-              <p className="settings-desc">
-                Unlock this date with your day-lock password to view or edit it.
-              </p>
-              <button type="button" className="btn btn-primary" onClick={() => onUnlockDay(selected.entryDate.slice(0, 10))}>
-                <Unlock size={15} /> Unlock day
+            </div>
+            <div className="entry-pager-bar" aria-label="Entry navigation">
+              <button
+                type="button"
+                className="entry-pager-btn"
+                disabled={backwardCount <= 0}
+                onClick={() => navigateByDelta(-1)}
+              >
+                <ChevronLeft size={15} />
+                <span>Prev</span>
+                <span className="entry-pager-count">{backwardCount}</span>
               </button>
+              <span className="entry-pager-pos" aria-live="polite">
+                {selectedIndex + 1} / {entries.length}
+              </span>
+              <button
+                type="button"
+                className="entry-pager-btn"
+                disabled={forwardCount <= 0}
+                onClick={() => navigateByDelta(1)}
+              >
+                <span className="entry-pager-count">{forwardCount}</span>
+                <span>Next</span>
+                <ChevronRight size={15} />
+              </button>
+            </div>
+            <div className="cal-empty-actions" style={{ flex: 1 }}>
+              <div className="locked-day-panel">
+                <div className="locked-day-icon">
+                  <Lock size={34} />
+                </div>
+                <h2>This entry is locked</h2>
+                <p className="settings-desc">
+                  Unlock this entry with your entry-lock password to view or edit it. Other entries on the same day stay unlocked.
+                </p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <button type="button" className="btn btn-primary" onClick={() => onUnlockEntry(selected)}>
+                    <Unlock size={15} /> Unlock entry
+                  </button>
+                  <button type="button" className="btn" onClick={() => onRemoveEntryLock(selected)}>
+                    Remove lock
+                  </button>
+                </div>
+                <button type="button" className="daylock-link-btn" onClick={onForgotEntryLock}>
+                  Forgot lock password? Send reset code by email
+                </button>
+              </div>
             </div>
           </div>
         ) : (
@@ -363,6 +519,15 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
             tags={tags}
             settings={settings}
             isDeleted={mode === 'deleted'}
+            isEntryProtected={lockedSet.has(selected.id)}
+            entryIndex={selectedIndex}
+            entryTotal={entries.length}
+            slideDir={slideDir}
+            onNavigatePrev={() => navigateByDelta(-1)}
+            onNavigateNext={() => navigateByDelta(1)}
+            onLockEntry={onLockEntry}
+            onRelockEntry={onRelockEntry}
+            onRemoveEntryLock={onRemoveEntryLock}
             isReadOnlyPast={(() => {
               const nowD = new Date();
               const todayK = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}`;
@@ -373,12 +538,27 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
             onEntryUpdated={onEntryUpdated}
             onEntryDuplicated={onEntryDuplicated}
             onEntryRemoved={onEntryRemoved}
+            onEntryDeleted={onEntryDeleted}
             onRefreshAll={onRefreshAll}
             onOpenCreateTag={onOpenCreateTag}
             onNotify={onNotify}
           />
         )}
       </div>
+
+      <ConfirmModal
+        open={emptyTrashConfirmOpen}
+        title="Empty Deleted folder?"
+        message={`Permanently delete all ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} in Deleted? This cannot be undone.`}
+        confirmLabel="Empty trash"
+        cancelLabel="Cancel"
+        danger
+        busy={emptyTrashBusy}
+        onCancel={() => {
+          if (!emptyTrashBusy) setEmptyTrashConfirmOpen(false);
+        }}
+        onConfirm={() => void handleEmptyTrashConfirm()}
+      />
     </div>
   );
 };

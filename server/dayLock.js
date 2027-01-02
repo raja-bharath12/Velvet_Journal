@@ -6,27 +6,28 @@ function isValidDateKey(val) {
   return typeof val === 'string' && DATE_KEY_RE.test(val);
 }
 
-function getLockedDateSet(userId) {
+function getLockedEntrySet(userId) {
   if (!userId) return new Set();
-  const rows = db.prepare(`SELECT date_key FROM locked_dates WHERE user_id = ?`).all(userId);
-  return new Set(rows.map((r) => r.date_key));
+  const rows = db.prepare(`SELECT entry_id FROM locked_entries WHERE user_id = ?`).all(userId);
+  return new Set(rows.map((r) => r.entry_id));
 }
 
-function getUnlockedDateSet(sessionId) {
+function getUnlockedEntrySet(sessionId) {
   if (!sessionId) return new Set();
-  const rows = db.prepare(`SELECT date_key FROM session_unlocked_dates WHERE session_id = ?`).all(sessionId);
-  return new Set(rows.map((r) => r.date_key));
+  const rows = db.prepare(`SELECT entry_id FROM session_unlocked_entries WHERE session_id = ?`).all(sessionId);
+  return new Set(rows.map((r) => r.entry_id));
 }
 
-function isDateLockedForSession(userId, sessionId, dateKey) {
-  if (!isValidDateKey(dateKey)) return false;
+function isEntryLockedForSession(userId, sessionId, entryId) {
+  if (!userId || !entryId) return false;
   const locked = db
-    .prepare(`SELECT 1 FROM locked_dates WHERE user_id = ? AND date_key = ?`)
-    .get(userId, dateKey);
+    .prepare(`SELECT 1 FROM locked_entries WHERE user_id = ? AND entry_id = ?`)
+    .get(userId, entryId);
   if (!locked) return false;
+  if (!sessionId) return true;
   const unlocked = db
-    .prepare(`SELECT 1 FROM session_unlocked_dates WHERE session_id = ? AND date_key = ?`)
-    .get(sessionId, dateKey);
+    .prepare(`SELECT 1 FROM session_unlocked_entries WHERE session_id = ? AND entry_id = ?`)
+    .get(sessionId, entryId);
   return !unlocked;
 }
 
@@ -34,15 +35,14 @@ function entryDateKey(entryDate) {
   return String(entryDate || '').slice(0, 10);
 }
 
-function redactEntryIfLocked(entry, lockedSet, unlockedSet) {
-  const k = entryDateKey(entry.entryDate);
-  if (!lockedSet.has(k) || unlockedSet.has(k)) {
-    return { ...entry, isDayLocked: false };
+function redactEntryIfLocked(entry, lockedEntrySet, unlockedEntrySet) {
+  if (!lockedEntrySet.has(entry.id) || unlockedEntrySet.has(entry.id)) {
+    return { ...entry, isEntryLocked: false, isDayLocked: false };
   }
   return {
     id: entry.id,
-    title: 'Locked day',
-    body: 'Unlock this date with your day-lock password to read.',
+    title: 'Locked entry',
+    body: 'Unlock this entry with your lock password to read.',
     bodyHtml: '',
     mood: null,
     weather: null,
@@ -54,7 +54,8 @@ function redactEntryIfLocked(entry, lockedSet, unlockedSet) {
     updatedAt: entry.updatedAt,
     tags: [],
     attachments: [],
-    isDayLocked: true,
+    isEntryLocked: true,
+    isDayLocked: false,
   };
 }
 
@@ -117,9 +118,9 @@ function isPastEditLockedForSession(user, session, dateKey, reqOrToday) {
 
 module.exports = {
   isValidDateKey,
-  getLockedDateSet,
-  getUnlockedDateSet,
-  isDateLockedForSession,
+  getLockedEntrySet,
+  getUnlockedEntrySet,
+  isEntryLockedForSession,
   entryDateKey,
   redactEntryIfLocked,
   validateLockPassword,

@@ -428,6 +428,7 @@ router.post('/entries/bulk-restore', (req, res) => {
   const nowIso = new Date().toISOString();
   let restoredCount = 0;
   let skippedLocked = 0;
+  let skippedPastLocked = 0;
   const getStmt = db.prepare(`SELECT id, entry_date FROM entries WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL`);
   const restoreStmt = db.prepare(`UPDATE entries SET deleted_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?`);
 
@@ -439,12 +440,13 @@ router.post('/entries/bulk-restore', (req, res) => {
       continue;
     }
     if (isPastEditLockedForSession(req.user, req.session, dateKeyFromIso(row.entry_date), req)) {
+      skippedPastLocked += 1;
       continue;
     }
     restoreStmt.run(nowIso, row.id, req.user.id);
     restoredCount += 1;
   }
-  return res.json({ ok: true, restoredCount, skippedLocked });
+  return res.json({ ok: true, restoredCount, skippedLocked, skippedPastLocked });
 });
 
 router.post('/entries/bulk-delete', (req, res) => {
@@ -457,6 +459,7 @@ router.post('/entries/bulk-delete', (req, res) => {
   const unlockedSet = getUnlockedEntrySet(req.session.id);
   let deletedCount = 0;
   let skippedLocked = 0;
+  let skippedPastLocked = 0;
   const getStmt = db.prepare(`SELECT id, entry_date FROM entries WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL`);
   const attStmt = db.prepare(`SELECT filename FROM attachments WHERE entry_id = ? AND user_id = ?`);
   const delStmt = db.prepare(`DELETE FROM entries WHERE id = ? AND user_id = ?`);
@@ -469,13 +472,14 @@ router.post('/entries/bulk-delete', (req, res) => {
       continue;
     }
     if (isPastEditLockedForSession(req.user, req.session, dateKeyFromIso(row.entry_date), req)) {
+      skippedPastLocked += 1;
       continue;
     }
     for (const a of attStmt.all(row.id, req.user.id)) removeUploadedFile(a.filename);
     delStmt.run(row.id, req.user.id);
     deletedCount += 1;
   }
-  return res.json({ ok: true, deletedCount, skippedLocked });
+  return res.json({ ok: true, deletedCount, skippedLocked, skippedPastLocked });
 });
 
 router.post('/entries/empty-trash', (req, res) => {
@@ -483,16 +487,24 @@ router.post('/entries/empty-trash', (req, res) => {
   const lockedSet = getLockedEntrySet(req.user.id);
   const unlockedSet = getUnlockedEntrySet(req.session.id);
   let deletedCount = 0;
+  let skippedLocked = 0;
+  let skippedPastLocked = 0;
   for (const row of trashed) {
     const dk = dateKeyFromIso(row.entry_date);
-    if (lockedSet.has(row.id) && !unlockedSet.has(row.id)) continue;
-    if (isPastEditLockedForSession(req.user, req.session, dk, req)) continue;
+    if (lockedSet.has(row.id) && !unlockedSet.has(row.id)) {
+      skippedLocked += 1;
+      continue;
+    }
+    if (isPastEditLockedForSession(req.user, req.session, dk, req)) {
+      skippedPastLocked += 1;
+      continue;
+    }
     const attachments = db.prepare(`SELECT filename FROM attachments WHERE entry_id = ?`).all(row.id);
     for (const a of attachments) removeUploadedFile(a.filename);
     db.prepare(`DELETE FROM entries WHERE id = ? AND user_id = ?`).run(row.id, req.user.id);
     deletedCount += 1;
   }
-  return res.json({ ok: true, deletedCount });
+  return res.json({ ok: true, deletedCount, skippedLocked, skippedPastLocked });
 });
 
 router.post('/entries/:id/attachments', (req, res) => {

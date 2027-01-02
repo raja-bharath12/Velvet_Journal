@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BiometricLockPlugin.class);
         registerPlugin(DailyReminderPlugin.class);
         registerPlugin(AppExitPlugin.class);
+        registerPlugin(PdfExportPlugin.class);
         super.onCreate(savedInstanceState);
         // Protect private diary content from screenshots, screen recording, and Recents thumbnails
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);

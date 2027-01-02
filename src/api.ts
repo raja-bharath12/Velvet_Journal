@@ -494,7 +494,7 @@ export const api = {
   bulkRestoreEntries: (ids: string[]) =>
     useOffline
       ? offlineApi.bulkRestoreEntries(ids)
-      : request<{ ok: boolean; restoredCount: number; skippedLocked: number }>('/api/entries/bulk-restore', {
+      : request<{ ok: boolean; restoredCount: number; skippedLocked: number; skippedPastLocked?: number }>('/api/entries/bulk-restore', {
           method: 'POST',
           body: JSON.stringify({ ids }),
         }),
@@ -502,12 +502,15 @@ export const api = {
   bulkDeleteEntries: (ids: string[]) =>
     useOffline
       ? offlineApi.bulkDeleteEntries(ids)
-      : request<{ ok: boolean; deletedCount: number; skippedLocked: number }>('/api/entries/bulk-delete', {
+      : request<{ ok: boolean; deletedCount: number; skippedLocked: number; skippedPastLocked?: number }>('/api/entries/bulk-delete', {
           method: 'POST',
           body: JSON.stringify({ ids }),
         }),
 
-  emptyTrash: () => (useOffline ? offlineApi.emptyTrash() : request<{ ok: boolean; deletedCount: number }>('/api/entries/empty-trash', { method: 'POST' })),
+  emptyTrash: () =>
+    useOffline
+      ? offlineApi.emptyTrash()
+      : request<{ ok: boolean; deletedCount: number; skippedLocked?: number; skippedPastLocked?: number }>('/api/entries/empty-trash', { method: 'POST' }),
 
   uploadAttachments: (entryId: string, files: File[]) => {
     if (useOffline) return offlineApi.uploadAttachments(entryId, files);

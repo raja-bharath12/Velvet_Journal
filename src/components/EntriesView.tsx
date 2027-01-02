@@ -182,10 +182,14 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
       const res = await api.bulkRestoreEntries(ids);
       setSelectedDeletedIds(new Set());
       await onRefreshAll();
+      const notes: string[] = [];
+      if (res.skippedLocked > 0) notes.push(`${res.skippedLocked} locked skipped`);
+      if ((res.skippedPastLocked || 0) > 0) notes.push(`${res.skippedPastLocked} past-date protected skipped`);
       onNotify(
         `Restored ${res.restoredCount} ${res.restoredCount === 1 ? 'page' : 'pages'}${
-          res.skippedLocked > 0 ? ` (${res.skippedLocked} locked skipped)` : ''
-        }`
+          notes.length > 0 ? ` (${notes.join(', ')})` : ''
+        }`,
+        res.restoredCount === 0 && notes.length > 0
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not restore pages', true);
@@ -204,10 +208,14 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
       setSelectedDeletedIds(new Set());
       onSelectEntry(null);
       await onRefreshAll();
+      const notes: string[] = [];
+      if (res.skippedLocked > 0) notes.push(`${res.skippedLocked} locked skipped`);
+      if ((res.skippedPastLocked || 0) > 0) notes.push(`${res.skippedPastLocked} past-date protected skipped`);
       onNotify(
         `Permanently deleted ${res.deletedCount} ${res.deletedCount === 1 ? 'page' : 'pages'}${
-          res.skippedLocked > 0 ? ` (${res.skippedLocked} locked skipped)` : ''
-        }`
+          notes.length > 0 ? ` (${notes.join(', ')})` : ''
+        }`,
+        res.deletedCount === 0 && notes.length > 0
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not delete pages', true);
@@ -245,11 +253,21 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
     if (entries.length === 0) return;
     setEmptyTrashBusy(true);
     try {
-      await api.emptyTrash();
+      const res = await api.emptyTrash();
       setEmptyTrashConfirmOpen(false);
       onSelectEntry(null);
       await onRefreshAll();
-      onNotify('Trash emptied');
+      const notes: string[] = [];
+      if ((res.skippedLocked || 0) > 0) notes.push(`${res.skippedLocked} locked kept`);
+      if ((res.skippedPastLocked || 0) > 0) notes.push(`${res.skippedPastLocked} past-date protected kept`);
+      onNotify(
+        res.deletedCount === 0 && notes.length > 0
+          ? `Nothing deleted (${notes.join(', ')})`
+          : notes.length > 0
+          ? `Deleted ${res.deletedCount} ${res.deletedCount === 1 ? 'page' : 'pages'} (${notes.join(', ')})`
+          : `Trash emptied (${res.deletedCount} ${res.deletedCount === 1 ? 'page' : 'pages'})`,
+        res.deletedCount === 0 && notes.length > 0
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not empty trash', true);
     } finally {

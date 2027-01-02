@@ -905,7 +905,7 @@ export const offlineApi = {
       restoredCount += 1;
     }
     save(db);
-    return { ok: true, restoredCount, skippedLocked };
+    return { ok: true, restoredCount, skippedLocked, skippedPastLocked: 0 };
   },
   bulkDeleteEntries: async (ids: string[]) => {
     const db = load();
@@ -925,15 +925,26 @@ export const offlineApi = {
       return false;
     });
     save(db);
-    return { ok: true, deletedCount, skippedLocked };
+    return { ok: true, deletedCount, skippedLocked, skippedPastLocked: 0 };
   },
   emptyTrash: async () => {
     const db = load();
     const lockedIds = new Set(db.lockedEntryIds || []);
-    const before = db.entries.length;
-    db.entries = db.entries.filter((e) => !e.deletedAt || (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)));
+    let deletedCount = 0;
+    let skippedLocked = 0;
+    db.entries = db.entries.filter((e) => {
+      if (!e.deletedAt) return true;
+      if (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)) {
+        skippedLocked += 1;
+        return true;
+      }
+      deletedCount += 1;
+      db.lockedEntryIds = (db.lockedEntryIds || []).filter((x) => x !== e.id);
+      sessionUnlockedEntryIds.delete(e.id);
+      return false;
+    });
     save(db);
-    return { ok: true, deletedCount: before - db.entries.length };
+    return { ok: true, deletedCount, skippedLocked, skippedPastLocked: 0 };
   },
   uploadAttachments: async (entryId: string, files: File[]) => {
     const db = load();

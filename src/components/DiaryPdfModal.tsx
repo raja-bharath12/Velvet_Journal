@@ -30,7 +30,15 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
   onClose,
   onNotify,
 }) => {
-  const [themeId, setThemeId] = useState<DiaryPdfThemeId>('imperial-scroll');
+  const [themeId, setThemeId] = useState<DiaryPdfThemeId>(() => {
+    try {
+      const saved = localStorage.getItem('vj_pdf_theme') as DiaryPdfThemeId | null;
+      if (saved && DIARY_PDF_THEMES.some((t) => t.id === saved)) return saved;
+    } catch {
+      // ignore storage read error
+    }
+    return 'imperial-scroll';
+  });
   const [categoryFilter, setCategoryFilter] = useState<'all' | DiaryPdfThemeCategory>('all');
   const [title, setTitle] = useState('My Velvet Journal');
   const [subtitle, setSubtitle] = useState(defaultAuthor ? `Written by ${defaultAuthor}` : '');
@@ -74,6 +82,15 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
     () => entries.filter((e) => !e.deletedAt && (!favoritesOnly || e.isFavorite)).length,
     [entries, favoritesOnly]
   );
+
+  const selectTheme = (id: DiaryPdfThemeId) => {
+    setThemeId(id);
+    try {
+      localStorage.setItem('vj_pdf_theme', id);
+    } catch {
+      // ignore storage write error
+    }
+  };
 
   // Clear password from memory whenever modal closes or scope switches back to unlocked-only
   useEffect(() => {
@@ -143,12 +160,13 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
       const targetEntries = await resolvePagesForExport();
       if (!targetEntries) return;
       const res = await generateDiaryPdf(targetEntries, opts);
+      const locationNote = res.savedPath ? ` — saved to ${res.savedPath}` : '';
       onNotify(
         res.nonLatinWarning
-          ? `Downloaded ${res.filename} (${res.pageCount} pages). Locked pages remain protected in your diary.`
+          ? `Saved ${res.filename} (${res.pageCount} pages)${locationNote}. Use Print / Full Unicode for emojis & non-Latin scripts.`
           : exportScope === 'all' && excludedLocked > 0
-          ? `Downloaded ${res.filename} (${res.pageCount} pages) — locked pages remain locked in your diary.`
-          : `Downloaded ${res.filename} (${res.pageCount} pages)`
+          ? `Saved ${res.filename} (${res.pageCount} pages)${locationNote} — locked pages remain locked in your diary.`
+          : `Saved ${res.filename} (${res.pageCount} pages)${locationNote}`
       );
       onClose();
     } catch (err) {
@@ -169,7 +187,7 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
     try {
       const targetEntries = await resolvePagesForExport();
       if (!targetEntries) return;
-      openPrintableDiaryEdition(targetEntries, opts);
+      await openPrintableDiaryEdition(targetEntries, opts);
       if (exportScope === 'all' && excludedLocked > 0) {
         onNotify('Opened printable edition — locked pages remain locked in your diary.');
       }
@@ -214,6 +232,77 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
           </button>
         </div>
 
+        {/* Live Selected Theme Preview (clearly visible on mobile & desktop) */}
+        <div className="diary-live-preview" aria-live="polite">
+          <div
+            className="diary-live-cover"
+            style={{
+              background: selectedTheme.coverBg,
+              color: selectedTheme.coverText,
+              borderColor: selectedTheme.coverBorder,
+              fontFamily: selectedTheme.fontFamily === 'times' ? 'Georgia, serif' : undefined,
+            }}
+          >
+            <div className="diary-live-frame" style={{ borderColor: selectedTheme.coverBorder }}>
+              {selectedTheme.coverLabel && (
+                <span className="diary-live-kicker" style={{ color: selectedTheme.coverSub }}>
+                  {selectedTheme.coverLabel}
+                </span>
+              )}
+              <span
+                className="diary-live-emblem"
+                style={{ color: selectedTheme.coverAccent }}
+                aria-hidden="true"
+              >
+                {selectedTheme.emblem === 'crown'
+                  ? '♛'
+                  : selectedTheme.emblem === 'bow'
+                  ? '∞'
+                  : selectedTheme.emblem === 'blossom'
+                  ? '✿'
+                  : selectedTheme.emblem === 'moon'
+                  ? '☾'
+                  : selectedTheme.emblem === 'arch'
+                  ? '⌂'
+                  : selectedTheme.emblem === 'papyrus'
+                  ? '▲'
+                  : selectedTheme.emblem === 'grid'
+                  ? '▦'
+                  : selectedTheme.emblem === 'wave'
+                  ? '≈'
+                  : '✦'}
+              </span>
+              <strong className="diary-live-title" style={{ color: selectedTheme.coverText }}>
+                {title.trim() || 'My Velvet Journal'}
+              </strong>
+              {subtitle.trim() && (
+                <span className="diary-live-sub" style={{ color: selectedTheme.coverSub }}>
+                  {subtitle.trim()}
+                </span>
+              )}
+            </div>
+          </div>
+          <div
+            className={`diary-live-page pattern-${previewPaper}`}
+            style={{
+              backgroundColor: selectedTheme.pageBg,
+              borderColor: selectedTheme.pageBorder,
+              color: selectedTheme.pageText,
+              ['--mini-line' as string]: selectedTheme.pageLine,
+            }}
+          >
+            <span className="diary-live-page-badge" style={{ background: selectedTheme.chipBg, color: selectedTheme.chipText }}>
+              {selectedTheme.name} • {previewPaper}
+            </span>
+            <span className="diary-live-page-date" style={{ color: selectedTheme.pageAccent }}>
+              Sample inner page
+            </span>
+            <p className="diary-live-page-text" style={{ color: selectedTheme.pageMuted }}>
+              {selectedTheme.tagline}
+            </p>
+          </div>
+        </div>
+
         {/* Theme Category Tabs */}
         <div className="diary-theme-cats" role="tablist" aria-label="Diary theme categories">
           {DIARY_PDF_CATEGORIES.map((cat) => {
@@ -248,7 +337,7 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
                 role="radio"
                 aria-checked={active}
                 className={`diary-theme-card ${active ? 'active' : ''}`}
-                onClick={() => setThemeId(theme.id)}
+                onClick={() => selectTheme(theme.id)}
               >
                 <div className="diary-theme-spread">
                   <div

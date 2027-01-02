@@ -103,7 +103,7 @@ const NAV_ITEMS: Array<{ id: SettingsSection; label: string; icon: React.ReactNo
   { id: 'security', label: 'Security', icon: <Lock size={16} /> },
   { id: 'language', label: 'Language', icon: <Languages size={16} /> },
   { id: 'formatting', label: 'Text formatting', icon: <Type size={16} /> },
-  { id: 'entries', label: 'Entries', icon: <SlidersHorizontal size={16} /> },
+  { id: 'entries', label: 'Pages', icon: <SlidersHorizontal size={16} /> },
   { id: 'mood', label: 'Mood', icon: <Smile size={16} /> },
   { id: 'tags', label: 'Tags', icon: <TagIcon size={16} /> },
   { id: 'calendar', label: 'Calendar', icon: <Calendar size={16} /> },
@@ -748,11 +748,11 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
               <div className="settings-divider" />
               <div className="setting-row">
                 <div className="setting-row-text">
-                  <span className="setting-row-title">Per-Entry Lock</span>
+                  <span className="setting-row-title">Per-Page Lock</span>
                   <span className="setting-row-desc">
                     {user.entryLockEnabled || user.dayLockEnabled
-                      ? `Separate password active • ${(user.lockedEntryIds || []).length} locked entr${(user.lockedEntryIds || []).length === 1 ? 'y' : 'ies'}`
-                      : 'Lock individual entries with a separate changeable password — other entries on the same day stay unlocked.'}
+                      ? `Separate password active • ${(user.lockedEntryIds || []).length} locked page${(user.lockedEntryIds || []).length === 1 ? '' : 's'}`
+                      : 'Lock individual pages with a separate changeable password — other pages on the same day stay unlocked.'}
                   </span>
                 </div>
               </div>
@@ -771,7 +771,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     </button>
                     {(user.unlockedEntryIds || []).length > 0 && (
                       <button type="button" className="btn btn-sm" onClick={() => void onRelockAllDays()}>
-                        <Lock size={13} /> Re-lock all entries
+                        <Lock size={13} /> Re-lock all pages
                       </button>
                     )}
                   </>
@@ -1225,7 +1225,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
           {section === 'entries' && (
             <>
-              <h2>Entries</h2>
+              <h2>Pages</h2>
               <h3>Feed</h3>
               <div className="setting-row">
                 <span className="setting-row-title">Entry order</span>
@@ -1285,7 +1285,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 />
               </div>
 
-              <h3>Entry screen</h3>
+              <h3>Page screen</h3>
               <div className="setting-row">
                 <span className="setting-row-title">Always show the title field</span>
                 <Toggle

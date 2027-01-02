@@ -2489,12 +2489,58 @@ body {
   gap: 6px;
 }
 
+.tb-popover.tb-popover-fixed {
+  position: fixed;
+  z-index: 120;
+  right: auto;
+  max-width: calc(100vw - 24px);
+}
+
+.tb-color-btn {
+  position: relative;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tb-color-indicator {
+  position: absolute;
+  bottom: 3px;
+  left: 6px;
+  right: 6px;
+  height: 2.5px;
+  border-radius: 99px;
+}
+
 .color-dot-btn {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 2px solid var(--border-subtle);
   padding: 0;
+  transition: transform 0.12s, border-color 0.12s;
+}
+
+.color-dot-btn:hover {
+  transform: scale(1.12);
+}
+
+.color-dot-btn.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.tb-btn.pin-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tb-btn.star-active {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.tb-btn.star-active:hover {
+  background: rgba(245, 158, 11, 0.24);
 }
 
 /* Voice Recorder & Players */

@@ -211,7 +211,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     if (activeIndex < 0) return;
     const nextIdx = activeIndex + delta;
     if (nextIdx < 0 || nextIdx >= dayEntries.length) {
-      onNotify(delta < 0 ? 'First entry for this day' : 'Last entry for this day');
+      onNotify(delta < 0 ? 'First page for this day' : 'Last page for this day');
       return;
     }
     setSlideDir(delta > 0 ? 'next' : 'prev');
@@ -244,7 +244,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             {selectedDay}
           </span>
           <span style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-            {dayEntries.length} {dayEntries.length === 1 ? 'entry' : 'entries'}
+            {dayEntries.length} {dayEntries.length === 1 ? 'page' : 'pages'}
           </span>
           <button
             type="button"
@@ -408,7 +408,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <div className="cal-day-entries">
             <div className="cal-day-list-head">
               <span>
-                {dayEntries.length} {dayEntries.length === 1 ? 'entry' : 'entries'}
+                {dayEntries.length} {dayEntries.length === 1 ? 'page' : 'pages'}
               </span>
               {!isSelectedDayFuture && !isSelectedDayPastReadOnly && (
                 <button
@@ -416,13 +416,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   className="daylock-link-btn"
                   onClick={() => void startQuickEntry(null)}
                 >
-                  + Add entry
+                  + Add page
                 </button>
               )}
             </div>
             {dayEntries.length === 0 ? (
               <p className="settings-desc" style={{ padding: '8px 4px', textAlign: 'center' }}>
-                No entries on {selectedDay}
+                No pages on {selectedDay}
               </p>
             ) : (
               dayEntries.map((e) => {
@@ -450,12 +450,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--accent)', fontSize: 12.5, fontWeight: 600 }}>
-                          <Lock size={13} /> Locked entry
+                          <Lock size={13} /> Locked page
                         </span>
                         <button
                           type="button"
                           className="entry-card-lock-btn"
-                          title="Unlock entry"
+                          title="Unlock page"
                           onClick={(ev) => {
                             ev.stopPropagation();
                             onUnlockEntry(e);
@@ -465,7 +465,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         </button>
                       </div>
                       <p className="entry-card-excerpt" style={{ marginTop: 4 }}>
-                        Tap to unlock this entry.
+                        Tap to unlock this page.
                       </p>
                       <span className="entry-card-date">{entryLocalTimeLabel(e.entryDate)}</span>
                     </div>
@@ -497,7 +497,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <button
                         type="button"
                         className={`entry-card-lock-btn ${isSessionUnlocked ? 'active' : ''}`}
-                        title={isSessionUnlocked ? 'Re-lock entry' : 'Lock this entry'}
+                        title={isSessionUnlocked ? 'Re-lock page' : 'Lock this page'}
                         onClick={(ev) => {
                           ev.stopPropagation();
                           if (isSessionUnlocked) onRelockEntry(e);
@@ -507,7 +507,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         <Lock size={12} />
                       </button>
                     </div>
-                    <p className="entry-card-title">{e.title || 'Untitled entry'}</p>
+                    <p className="entry-card-title">{e.title || 'Untitled page'}</p>
                     {e.body && <p className="entry-card-excerpt">{e.body}</p>}
                     <span className="entry-card-date">{entryLocalTimeLabel(e.entryDate)}</span>
                   </div>
@@ -570,13 +570,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <div className="locked-day-icon">
                   <Lock size={34} />
                 </div>
-                <h2>This entry is locked</h2>
+                <h2>This page is locked</h2>
                 <p className="settings-desc">
-                  Unlock this entry with your entry-lock password to read or edit it. Other entries on {selectedDay} stay unlocked.
+                  Unlock this page with your page-lock password to read or edit it. Other pages on {selectedDay} stay unlocked.
                 </p>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                   <button type="button" className="btn btn-primary" onClick={() => onUnlockEntry(activeEntry)}>
-                    <Unlock size={15} /> Unlock entry
+                    <Unlock size={15} /> Unlock page
                   </button>
                   <button type="button" className="btn" onClick={() => onRemoveEntryLock(activeEntry)}>
                     Remove lock
@@ -604,7 +604,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             ) : (
               <>
                 <button type="button" className="btn btn-primary cal-cta-pill" disabled={isSelectedDayFuture} onClick={() => void startQuickEntry(null)}>
-                  <Plus size={16} /> New entry
+                  <Plus size={16} /> New page
                 </button>
                 <div className="cal-quick-row">
                   <button type="button" className="btn btn-sm" disabled={isSelectedDayFuture} onClick={() => void startQuickEntry('mood')}>

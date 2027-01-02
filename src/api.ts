@@ -469,7 +469,7 @@ export const api = {
           `/api/entries/on-this-day?more=${more ? '1' : '0'}${today ? `&today=${encodeURIComponent(today)}` : ''}`
         ),
 
-  createEntry: (payload: { title?: string; body?: string; bodyHtml?: string; mood?: number | null; entryDate?: string; tagIds?: string[] }) =>
+  createEntry: (payload: { title?: string; body?: string; bodyHtml?: string; mood?: number | null; entryDate?: string; tagIds?: string[]; isFavorite?: boolean }) =>
     useOffline ? offlineApi.createEntry(payload) : request<{ entry: Entry }>('/api/entries', { method: 'POST', body: JSON.stringify(payload) }),
 
   duplicateEntry: (id: string) =>

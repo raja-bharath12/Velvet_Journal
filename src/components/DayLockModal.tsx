@@ -54,7 +54,7 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
   }, [mode, entryId, dateKey]);
 
   const isRemoveMode = mode === 'disable-entry' || mode === 'disable-date';
-  const label = isPast ? 'Past-Date Edit Password' : 'Entry-Lock Password';
+  const label = isPast ? 'Past-Date Edit Password' : 'Page-Lock Password';
   const title =
     mode === 'setup'
       ? `Set ${label}`
@@ -63,29 +63,29 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
       : isRemoveMode
       ? isPast
         ? 'Turn Off Past-Date Edit Lock'
-        : `Remove Lock from Entry`
+        : `Remove Lock from Page`
       : mode === 'forgot'
       ? `Reset ${label} via Email`
       : isPast
       ? 'Unlock Past-Date Editing'
-      : `Unlock Entry`;
+      : `Unlock Page`;
 
   const desc =
     mode === 'setup'
       ? isPast
-        ? 'Set a separate password (4–64 chars). Past entries stay readable, and editing past dates requires this password.'
-        : 'Use a separate password (4–64 characters) to lock individual entries in your journal without locking the whole day.'
+        ? 'Set a separate password (4–64 chars). Past pages stay readable, and editing past dates requires this password.'
+        : 'Use a separate password (4–64 characters) to lock individual pages in your journal without locking the whole day.'
       : mode === 'change'
       ? `Enter your current ${label.toLowerCase()} and choose a new one.`
       : isRemoveMode
       ? isPast
         ? 'Confirm your past-date edit password to allow editing past dates freely again.'
-        : `Confirm your entry-lock password to permanently remove the lock from ${targetEntryLabel}.`
+        : `Confirm your page-lock password to permanently remove the lock from ${targetEntryLabel}.`
       : mode === 'forgot'
       ? 'For security, Velvet Journal never emails old passwords in plain text. We send a 6-digit one-time reset code to your account email.'
       : isPast
       ? 'Enter your past-date edit password to unlock editing of past dates for this session.'
-      : `Enter your entry-lock password to view and edit ${targetEntryLabel} for this session. Other entries on the same day stay unlocked.`;
+      : `Enter your page-lock password to view and edit ${targetEntryLabel} for this session. Other pages on the same day stay unlocked.`;
 
   const handleSendResetCode = async () => {
     setError('');
@@ -339,7 +339,7 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
           >
             {mode === 'setup'
               ? entryId
-                ? 'Save & lock entry'
+                ? 'Save & lock page'
                 : 'Save lock password'
               : mode === 'change'
               ? 'Update password'
@@ -349,7 +349,7 @@ export const DayLockModal: React.FC<DayLockModalProps> = ({
               ? 'Reset password'
               : isPast
               ? 'Unlock editing'
-              : 'Unlock entry'}
+              : 'Unlock page'}
           </button>
         </div>
 

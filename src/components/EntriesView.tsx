@@ -8,7 +8,7 @@ import { MoodIcon } from './MoodIcon';
 import { RichEntryEditor } from './RichEntryEditor';
 
 interface EntriesViewProps {
-  mode: 'feed' | 'tag' | 'deleted';
+  mode: 'feed' | 'favorites' | 'tag' | 'deleted';
   headerTitle: string;
   entries: Entry[];
   onThisDay: Entry[];
@@ -127,7 +127,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
     if (selectedIndex < 0) return;
     const nextIdx = selectedIndex + delta;
     if (nextIdx < 0 || nextIdx >= entries.length) {
-      onNotify(delta < 0 ? 'First entry — no previous entry' : 'Last entry — no next entry');
+      onNotify(delta < 0 ? 'First page — no previous page' : 'Last page — no next page');
       return;
     }
     setSlideDir(delta > 0 ? 'next' : 'prev');
@@ -199,7 +199,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
         <div className="entries-list-pane">
           <div className="entries-list-toolbar">
             <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-              {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+              {entries.length} {entries.length === 1 ? 'page' : 'pages'}
             </span>
             {mode !== 'deleted' && (
               <button type="button" className="icon-btn" title={t(lang, 'newEntry')} onClick={() => void onCreateEntry()}>
@@ -211,7 +211,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
           <div className="entries-list-scroll">
             {/* Quick-start one-tap entry templates */}
             {mode === 'feed' && (
-              <div className="template-chips-row" role="group" aria-label="Entry templates">
+              <div className="template-chips-row" role="group" aria-label="Page templates">
                 {ENTRY_TEMPLATES.map((tpl) => (
                   <button
                     key={tpl.id}
@@ -303,7 +303,13 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
 
             {entries.length === 0 ? (
               <div className="empty-state" style={{ padding: '40px 16px' }}>
-                <p>{mode === 'deleted' ? 'Trash is empty.' : 'No entries match yet. Tap New entry to start writing.'}</p>
+                <p>
+                  {mode === 'deleted'
+                    ? 'Trash is empty.'
+                    : mode === 'favorites'
+                    ? 'No favorite pages yet. Tap the star icon inside any page to add it here.'
+                    : 'No pages match yet. Tap New page to start writing.'}
+                </p>
               </div>
             ) : (
               entries.map((entry) => {
@@ -337,8 +343,8 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                         <button
                           type="button"
                           className="entry-card-lock-btn"
-                          title="Unlock entry"
-                          aria-label="Unlock entry"
+                          title="Unlock page"
+                          aria-label="Unlock page"
                           onClick={(ev) => {
                             ev.stopPropagation();
                             onUnlockEntry(entry);
@@ -348,9 +354,9 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                         </button>
                       </div>
                       <p className="entry-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <Lock size={13} style={{ color: 'var(--accent)' }} /> Locked entry
+                        <Lock size={13} style={{ color: 'var(--accent)' }} /> Locked page
                       </p>
-                      <p className="entry-card-excerpt">Unlock this entry with your lock password to read.</p>
+                      <p className="entry-card-excerpt">Unlock this page with your lock password to read.</p>
                     </div>
                   );
                 }
@@ -375,8 +381,8 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                   >
                     <div className="entry-card-top">
                       <span className="entry-card-date">
-                        {entry.isPinned && <Pin size={12} style={{ color: 'var(--accent)' }} />}
-                        {entry.isFavorite && <Star size={12} fill="var(--accent)" style={{ color: 'var(--accent)' }} />}
+                        {entry.isPinned && <Pin size={12} fill="var(--accent)" style={{ color: 'var(--accent)' }} />}
+                        {entry.isFavorite && <Star size={12} fill="#f59e0b" style={{ color: '#f59e0b' }} />}
                         {isSessionUnlocked && <Unlock size={12} style={{ color: 'var(--accent)' }} />}
                         {auds.length > 0 && <Mic size={12} style={{ color: 'var(--accent)' }} />}
                         {formatCardDate(entry.entryDate, settings)}
@@ -387,8 +393,8 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                           <button
                             type="button"
                             className={`entry-card-lock-btn ${isSessionUnlocked ? 'active' : ''}`}
-                            title={isSessionUnlocked ? 'Re-lock entry' : 'Lock this entry'}
-                            aria-label={isSessionUnlocked ? 'Re-lock entry' : 'Lock this entry'}
+                            title={isSessionUnlocked ? 'Re-lock page' : 'Lock this page'}
+                            aria-label={isSessionUnlocked ? 'Re-lock page' : 'Lock this page'}
                             onClick={(ev) => {
                               ev.stopPropagation();
                               if (isSessionUnlocked) onRelockEntry(entry);
@@ -430,8 +436,10 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
               <h2>{t(lang, 'pickEntry')}</h2>
               <p>
                 {mode === 'deleted'
-                  ? 'Open an entry to read it before you restore it or delete it for good.'
-                  : 'Select an entry or start a new rich-text note with mood or voice notes. Everything saves automatically.'}
+                  ? 'Open a page to read it before you restore it or delete it for good.'
+                  : mode === 'favorites'
+                  ? 'Select a favorite page or star any page to keep it handy here.'
+                  : 'Select a page or start a new rich-text page with mood or voice notes. Everything saves automatically.'}
               </p>
             </div>
           </div>
@@ -495,13 +503,13 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                 <div className="locked-day-icon">
                   <Lock size={34} />
                 </div>
-                <h2>This entry is locked</h2>
+                <h2>This page is locked</h2>
                 <p className="settings-desc">
-                  Unlock this entry with your entry-lock password to view or edit it. Other entries on the same day stay unlocked.
+                  Unlock this page with your page-lock password to view or edit it. Other pages on the same day stay unlocked.
                 </p>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                   <button type="button" className="btn btn-primary" onClick={() => onUnlockEntry(selected)}>
-                    <Unlock size={15} /> Unlock entry
+                    <Unlock size={15} /> Unlock page
                   </button>
                   <button type="button" className="btn" onClick={() => onRemoveEntryLock(selected)}>
                     Remove lock
@@ -549,7 +557,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
       <ConfirmModal
         open={emptyTrashConfirmOpen}
         title="Empty Deleted folder?"
-        message={`Permanently delete all ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} in Deleted? This cannot be undone.`}
+        message={`Permanently delete all ${entries.length} ${entries.length === 1 ? 'page' : 'pages'} in Deleted? This cannot be undone.`}
         confirmLabel="Empty trash"
         cancelLabel="Cancel"
         danger

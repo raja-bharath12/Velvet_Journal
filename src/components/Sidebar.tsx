@@ -10,6 +10,7 @@ import {
   Search,
   Settings as SettingsIcon,
   SlidersHorizontal,
+  Star,
   Tag as TagIcon,
   Trash2,
   X,
@@ -20,6 +21,7 @@ import type { ActiveView, Settings, Tag } from '../types';
 interface SidebarProps {
   activeView: ActiveView;
   selectedTagId: string | null;
+  favoriteCount?: number;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSelectView: (view: ActiveView, tagId?: string | null) => void;
@@ -37,6 +39,7 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   selectedTagId,
+  favoriteCount = 0,
   searchQuery,
   onSearchChange,
   onSelectView,
@@ -134,6 +137,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <Globe size={17} />
             {!collapsed && <span className="nav-item-label">{t(lang, 'explore')}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView === 'favorites' ? 'active' : ''}`}
+            onClick={() => pickView('favorites')}
+            title={t(lang, 'favorites')}
+          >
+            <Star
+              size={17}
+              fill={activeView === 'favorites' ? '#f59e0b' : 'none'}
+              style={activeView === 'favorites' ? { color: '#f59e0b' } : undefined}
+            />
+            {!collapsed && (
+              <>
+                <span className="nav-item-label">{t(lang, 'favorites')}</span>
+                {favoriteCount > 0 && <span className="nav-count">{favoriteCount}</span>}
+              </>
+            )}
           </button>
 
           {settings.showTags && (

@@ -440,10 +440,11 @@ export const App: React.FC = () => {
 
   const loadEntries = useCallback(async () => {
     if (!settings) return;
-    const isUnfiltered = !debouncedSearch && activeView !== 'tag' && activeView !== 'deleted' && !filterDate;
+    const isUnfiltered = !debouncedSearch && activeView !== 'tag' && activeView !== 'deleted' && activeView !== 'favorites' && !filterDate;
     const res = await api.getEntries({
       search: debouncedSearch || undefined,
       tagId: activeView === 'tag' && selectedTagId ? selectedTagId : undefined,
+      favorite: activeView === 'favorites' ? '1' : undefined,
       date: filterDate || undefined,
       deleted: activeView === 'deleted' ? '1' : '0',
       order: settings.entryOrder,
@@ -475,7 +476,7 @@ export const App: React.FC = () => {
   }, [settings?.showOnThisDay, settings?.moreOnThisDay]);
 
   const refreshAll = useCallback(async () => {
-    const isFiltered = Boolean(debouncedSearch) || activeView === 'tag' || activeView === 'deleted' || Boolean(filterDate);
+    const isFiltered = Boolean(debouncedSearch) || activeView === 'tag' || activeView === 'deleted' || activeView === 'favorites' || Boolean(filterDate);
     await Promise.all([
       loadTags(),
       loadEntries(),
@@ -625,6 +626,7 @@ export const App: React.FC = () => {
           body: opts?.body || '',
           bodyHtml: opts?.bodyHtml,
           entryDate,
+          isFavorite: activeView === 'favorites',
           tagIds: activeView === 'tag' && selectedTagId ? [selectedTagId] : [],
         });
         setFilterDate(null);
@@ -704,7 +706,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!user || !settings || user.isLocked) return;
     void loadTags();
-    if (debouncedSearch || activeView === 'tag' || activeView === 'deleted' || filterDate) {
+    if (debouncedSearch || activeView === 'tag' || activeView === 'deleted' || activeView === 'favorites' || filterDate) {
       void loadAllForCalendar();
     }
   }, [user?.id, user?.isLocked]);
@@ -743,9 +745,33 @@ export const App: React.FC = () => {
     }
   };
 
+  const sortEntriesList = useCallback(
+    (list: Entry[]) => {
+      const order = settings?.entryOrder || 'newest';
+      const copy = [...list];
+      copy.sort((a, b) => {
+        if (activeView === 'deleted') return (b.deletedAt || '').localeCompare(a.deletedAt || '');
+        if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+        if (order === 'oldest') return a.entryDate.localeCompare(b.entryDate);
+        if (order === 'updated') return b.updatedAt.localeCompare(a.updatedAt);
+        return b.entryDate.localeCompare(a.entryDate);
+      });
+      return copy;
+    },
+    [settings?.entryOrder, activeView]
+  );
+
   const handleEntryUpdated = (updated: Entry) => {
-    setEntries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
-    setAllEntriesForCal((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+    setEntries((prev) => {
+      if (activeView === 'favorites' && !updated.isFavorite) {
+        return prev.filter((e) => e.id !== updated.id);
+      }
+      return sortEntriesList(prev.map((e) => (e.id === updated.id ? updated : e)));
+    });
+    setAllEntriesForCal((prev) => sortEntriesList(prev.map((e) => (e.id === updated.id ? updated : e))));
+    if (activeView === 'favorites' && !updated.isFavorite && selectedEntryId === updated.id) {
+      setSelectedEntryId(null);
+    }
     void loadTags();
     void loadStats();
   };
@@ -765,7 +791,7 @@ export const App: React.FC = () => {
 
   const handleEntryDeleted = (entry: Entry, permanent: boolean) => {
     if (permanent) {
-      notify('Entry permanently deleted');
+      notify('Page permanently deleted');
       return;
     }
     notify('Moved to Deleted', false, {
@@ -777,10 +803,10 @@ export const App: React.FC = () => {
           .then(async () => {
             await refreshAll();
             setSelectedEntryId(entry.id);
-            notify('Entry restored');
+            notify('Page restored');
           })
           .catch((err) => {
-            notify(err instanceof Error ? err.message : 'Could not restore entry', true);
+            notify(err instanceof Error ? err.message : 'Could not restore page', true);
           });
       },
     });
@@ -795,9 +821,9 @@ export const App: React.FC = () => {
       const res = await api.toggleEntryLock(entry.id, true);
       setUser(res.user);
       await refreshAll();
-      notify('Entry locked');
+      notify('Page locked');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not lock entry', true);
+      notify(err instanceof Error ? err.message : 'Could not lock page', true);
     }
   };
 
@@ -810,9 +836,9 @@ export const App: React.FC = () => {
       const res = await api.relockEntries(entry.id);
       setUser(res.user);
       await refreshAll();
-      notify('Entry re-locked');
+      notify('Page re-locked');
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not re-lock entry', true);
+      notify(err instanceof Error ? err.message : 'Could not re-lock page', true);
     }
   };
 
@@ -823,7 +849,7 @@ export const App: React.FC = () => {
         const res = await api.toggleEntryLock(entry.id, false);
         setUser(res.user);
         await refreshAll();
-        notify('Lock removed from entry');
+        notify('Lock removed from page');
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Could not remove lock', true);
       }
@@ -971,9 +997,12 @@ export const App: React.FC = () => {
   }
 
   const activeTag = tags.find((tg) => tg.id === selectedTagId) || null;
+  const favoriteCount = allEntriesForCal.filter((e) => e.isFavorite && !e.deletedAt).length;
   const headerTitle =
     activeView === 'deleted'
       ? t(settings.language, 'deleted')
+      : activeView === 'favorites'
+      ? t(settings.language, 'favorites')
       : activeView === 'tag' && activeTag
       ? activeTag.name
       : t(settings.language, 'entries');
@@ -1028,6 +1057,7 @@ export const App: React.FC = () => {
         <Sidebar
           activeView={activeView}
           selectedTagId={selectedTagId}
+          favoriteCount={favoriteCount}
           searchQuery={searchQuery}
           onSearchChange={(q) => {
             setSearchQuery(q);
@@ -1058,9 +1088,17 @@ export const App: React.FC = () => {
           }}
         />
 
-        {(activeView === 'entries' || activeView === 'tag' || activeView === 'deleted') && (
+        {(activeView === 'entries' || activeView === 'favorites' || activeView === 'tag' || activeView === 'deleted') && (
           <EntriesView
-            mode={activeView === 'deleted' ? 'deleted' : activeView === 'tag' ? 'tag' : 'feed'}
+            mode={
+              activeView === 'deleted'
+                ? 'deleted'
+                : activeView === 'favorites'
+                ? 'favorites'
+                : activeView === 'tag'
+                ? 'tag'
+                : 'feed'
+            }
             headerTitle={headerTitle}
             entries={entries}
             onThisDay={onThisDay}
@@ -1077,7 +1115,9 @@ export const App: React.FC = () => {
             onCreateEntry={async (opts) => {
               const created = await handleCreateEntry(opts);
               if (created) {
-                setActiveView(activeView === 'tag' ? 'tag' : 'entries');
+                setActiveView(
+                  activeView === 'tag' ? 'tag' : activeView === 'favorites' ? 'favorites' : 'entries'
+                );
                 setSelectedEntryId(created.id);
               }
             }}

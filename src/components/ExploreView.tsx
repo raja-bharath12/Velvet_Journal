@@ -78,7 +78,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
 
       // 4 summary cards (zero private diary text!)
       const cards = [
-        { label: 'Entries written', value: String(yearEntries.length || stats.period.entriesCount || stats.totalEntriesAllTime) },
+        { label: 'Pages written', value: String(yearEntries.length || stats.period.entriesCount || stats.totalEntriesAllTime) },
         { label: 'Words captured', value: totalWords.toLocaleString() },
         { label: 'Current streak', value: `${stats.streaks.current}d` },
         { label: 'Best streak', value: `${stats.streaks.longest}d` },
@@ -279,7 +279,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           <div className="stats-cards-three">
             <div className="stat-card">
               <div className="stat-card-value">{stats?.totalEntriesAllTime ?? 0}</div>
-              <div className="stat-card-label">Total entries</div>
+              <div className="stat-card-label">Total pages</div>
             </div>
             <div className="stat-card">
               <div className="stat-card-value">{stats?.streaks.current ?? 0}</div>
@@ -353,18 +353,18 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           <div className="stats-cards-row">
             <div className="stat-card">
               <div className="stat-card-value">{stats?.period.entriesCount ?? 0}</div>
-              <div className="stat-card-label">Entries</div>
+              <div className="stat-card-label">Pages</div>
             </div>
             <div className="stat-card">
               <div className="stat-card-value">{stats ? `${stats.period.daysWithEntries}/${stats.period.totalDays}` : '0/30'}</div>
-              <div className="stat-card-label">Days with entries</div>
+              <div className="stat-card-label">Days with pages</div>
             </div>
           </div>
 
           <div>
             <h3 className="explore-sub-title">Tags</h3>
             {!stats || stats.tagBreakdown.length === 0 ? (
-              <p className="settings-desc">You have no entries tagged for this period</p>
+              <p className="settings-desc">You have no pages tagged for this period</p>
             ) : (
               <div className="tag-stat-list">
                 {stats.tagBreakdown.map((tg) => (
@@ -390,7 +390,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   </div>
                   {trendChart.coords.length === 0 ? (
                     <p className="settings-desc" style={{ padding: '38px 0', textAlign: 'center' }}>
-                      Add a mood to an entry in this period to see your trend line.
+                      Add a mood to a page in this period to see your trend line.
                     </p>
                   ) : (
                     <div style={{ position: 'relative' }}>

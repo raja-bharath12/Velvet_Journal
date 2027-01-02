@@ -141,8 +141,14 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   const [moodOpen, setMoodOpen] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState(false);
+  const [colorPos, setColorPos] = useState<{ top: number; left: number } | null>(null);
+  const [activeColor, setActiveColor] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
+  const [morePos, setMorePos] = useState<{ top: number; left: number } | null>(null);
   const [blockType, setBlockType] = useState('P');
+  const [isPinned, setIsPinned] = useState<boolean>(entry.isPinned);
+  const [isFavorite, setIsFavorite] = useState<boolean>(entry.isFavorite);
+  const [activeFormats, setActiveFormats] = useState<Record<string, boolean>>({});
 
   const [recording, setRecording] = useState(false);
   const [recordSecs, setRecordSecs] = useState(0);
@@ -163,6 +169,9 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
   const titleRef = useRef<string>(entry.title);
   const rootPaneRef = useRef<HTMLDivElement>(null);
   const swipeStartRef = useRef<{ x: number; y: number; time: number; blocked: boolean } | null>(null);
+  const savedRangeRef = useRef<Range | null>(null);
+  const colorBtnRef = useRef<HTMLButtonElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
 
   const readOnly = isDeleted || isReadOnlyPast;
   const hasPager = typeof entryIndex === 'number' && typeof entryTotal === 'number' && entryTotal > 0;
@@ -237,6 +246,9 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     setMoreOpen(false);
     setDeleteConfirmMode(null);
     setDeleteBusy(false);
+    setIsPinned(entry.isPinned);
+    setIsFavorite(entry.isFavorite);
+    savedRangeRef.current = null;
     if (editorRef.current) {
       let rawHtml = entry.bodyHtml && entry.bodyHtml.trim() ? entry.bodyHtml : plainToHtml(entry.body);
       // Restore unsynced local recovery draft if a network drop interrupted the last save
@@ -262,6 +274,73 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
     }
     syncCounts();
   }, [entry.id]);
+
+  // Keep local optimistic Pin & Favorite flags synced whenever parent updates the entry
+  useEffect(() => {
+    setIsPinned(entry.isPinned);
+    setIsFavorite(entry.isFavorite);
+  }, [entry.id, entry.isPinned, entry.isFavorite]);
+
+  // Track active text selection & live formatting state inside contentEditable
+  useEffect(() => {
+    const syncSelectionState = () => {
+      const ed = editorRef.current;
+      const sel = window.getSelection();
+      if (!ed || !sel || sel.rangeCount === 0) return;
+      const range = sel.getRangeAt(0);
+      if (!ed.contains(range.commonAncestorContainer)) return;
+      savedRangeRef.current = range.cloneRange();
+      try {
+        setActiveFormats({
+          bold: document.queryCommandState('bold'),
+          italic: document.queryCommandState('italic'),
+          underline: document.queryCommandState('underline'),
+          strikeThrough: document.queryCommandState('strikeThrough'),
+          insertUnorderedList: document.queryCommandState('insertUnorderedList'),
+          insertOrderedList: document.queryCommandState('insertOrderedList'),
+          justifyLeft: document.queryCommandState('justifyLeft'),
+          justifyCenter: document.queryCommandState('justifyCenter'),
+          justifyRight: document.queryCommandState('justifyRight'),
+        });
+        const rawBlock = String(document.queryCommandValue('formatBlock') || '').toUpperCase().replace(/[<>]/g, '');
+        if (rawBlock === 'H1' || rawBlock === 'H2' || rawBlock === 'BLOCKQUOTE') setBlockType(rawBlock);
+        else setBlockType('P');
+      } catch {
+        // ignore unsupported queryCommandState in headless browsers
+      }
+    };
+    document.addEventListener('selectionchange', syncSelectionState);
+    return () => document.removeEventListener('selectionchange', syncSelectionState);
+  }, []);
+
+  const saveCurrentRange = () => {
+    const ed = editorRef.current;
+    const sel = window.getSelection();
+    if (!ed || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (ed.contains(range.commonAncestorContainer)) {
+      savedRangeRef.current = range.cloneRange();
+    }
+  };
+
+  const restoreSavedRange = () => {
+    const ed = editorRef.current;
+    if (!ed) return;
+    ed.focus();
+    const sel = window.getSelection();
+    const range = savedRangeRef.current;
+    if (sel && range && ed.contains(range.commonAncestorContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  };
+
+  const computePopoverPos = (btn: HTMLButtonElement | null, popWidth: number): { top: number; left: number } => {
+    if (!btn) return { top: 88, left: 16 };
+    const rect = btn.getBoundingClientRect();
+    const clampedLeft = Math.max(12, Math.min(window.innerWidth - popWidth - 12, rect.left));
+    return { top: Math.min(window.innerHeight - 160, rect.bottom + 6), left: clampedLeft };
+  };
 
   // Retry any locally buffered draft when internet returns
   useEffect(() => {
@@ -385,46 +464,125 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
 
   const exec = (cmd: string, val?: string) => {
     if (readOnly || !editorRef.current) return;
-    editorRef.current.focus();
+    restoreSavedRange();
+    document.execCommand('styleWithCSS', false, 'false');
     document.execCommand(cmd, false, val);
+    saveCurrentRange();
     handleEditorInput();
+  };
+
+  const applyTextColor = (colorVal: string) => {
+    if (readOnly || !editorRef.current) return;
+    restoreSavedRange();
+    setActiveColor(colorVal);
+    if (!colorVal) {
+      // Reset text color to the theme's default ink color (browsers ignore 'inherit' in foreColor)
+      const defaultColor = getComputedStyle(editorRef.current).color;
+      document.execCommand('styleWithCSS', false, 'false');
+      document.execCommand('foreColor', false, defaultColor);
+    } else {
+      document.execCommand('styleWithCSS', false, 'false');
+      document.execCommand('foreColor', false, colorVal);
+    }
+    saveCurrentRange();
+    handleEditorInput();
+    setColorOpen(false);
   };
 
   const insertChecklistItem = () => {
     if (readOnly || !editorRef.current) return;
-    editorRef.current.focus();
+    restoreSavedRange();
     document.execCommand(
       'insertHTML',
       false,
       '<div class="vj-check-line"><input type="checkbox" /> <span>Task item</span></div>'
     );
+    saveCurrentRange();
     handleEditorInput();
   };
 
   const handleInsertLink = () => {
+    saveCurrentRange();
     const url = window.prompt('Enter link URL (https://...)');
-    if (url && /^https?:\/\//i.test(url.trim())) {
-      exec('createLink', url.trim());
-    } else if (url) {
+    if (!url) return;
+    const trimmed = url.trim();
+    if (!/^https?:\/\//i.test(trimmed)) {
       onNotify('Please enter a valid http(s) URL.', true);
+      return;
     }
+    if (readOnly || !editorRef.current) return;
+    restoreSavedRange();
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      const safe = trimmed.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      document.execCommand('insertHTML', false, `<a href="${safe}" target="_blank" rel="noopener noreferrer">${safe}</a>`);
+    } else {
+      document.execCommand('createLink', false, trimmed);
+    }
+    saveCurrentRange();
+    handleEditorInput();
   };
 
   const handleBlockChange = (val: string) => {
     setBlockType(val);
-    exec('formatBlock', val === 'BLOCKQUOTE' ? 'blockquote' : val);
+    if (readOnly || !editorRef.current) return;
+    restoreSavedRange();
+    const tagMap: Record<string, string> = {
+      P: '<p>',
+      H1: '<h1>',
+      H2: '<h2>',
+      BLOCKQUOTE: '<blockquote>',
+    };
+    document.execCommand('formatBlock', false, tagMap[val] || '<p>');
+    saveCurrentRange();
+    handleEditorInput();
+  };
+
+  const handleClearFormatting = () => {
+    if (readOnly || !editorRef.current) return;
+    restoreSavedRange();
+    document.execCommand('removeFormat', false);
+    const defaultColor = getComputedStyle(editorRef.current).color;
+    document.execCommand('foreColor', false, defaultColor);
+    saveCurrentRange();
+    handleEditorInput();
   };
 
   const handleInstantPatch = async (
-    patch: Partial<{ mood: number | null; weather: Entry['weather']; isPinned: boolean; isFavorite: boolean; tagIds: string[] }>
-  ) => {
-    if (readOnly) return;
+    patch: Partial<{ mood: number | null; weather: Entry['weather']; isPinned: boolean; isFavorite: boolean; tagIds: string[] }>,
+    successMsg?: string
+  ): Promise<boolean> => {
+    if (readOnly) return false;
     try {
       const res = await api.updateEntry(entry.id, patch);
       onEntryUpdated(res.entry);
+      if (successMsg) onNotify(successMsg);
+      return true;
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Update failed', true);
+      return false;
     }
+  };
+
+  const handleTogglePin = async () => {
+    if (readOnly) return;
+    const prev = isPinned;
+    const next = !prev;
+    setIsPinned(next);
+    const ok = await handleInstantPatch({ isPinned: next }, next ? 'Page pinned to top' : 'Page unpinned');
+    if (!ok) setIsPinned(prev);
+  };
+
+  const handleToggleFavorite = async () => {
+    if (readOnly) return;
+    const prev = isFavorite;
+    const next = !prev;
+    setIsFavorite(next);
+    const ok = await handleInstantPatch(
+      { isFavorite: next },
+      next ? 'Added to Favorites' : 'Removed from Favorites'
+    );
+    if (!ok) setIsFavorite(prev);
   };
 
   const handleAttachLiveWeather = async () => {
@@ -652,14 +810,14 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
         flushPendingSave();
         onNavigateNext();
       } else {
-        onNotify('Last entry — no next entry');
+        onNotify('Last page — no next page');
       }
     } else if (dx > 0) {
       if (backwardCount > 0 && onNavigatePrev) {
         flushPendingSave();
         onNavigatePrev();
       } else {
-        onNotify('First entry — no previous entry');
+        onNotify('First page — no previous page');
       }
     }
   };
@@ -762,77 +920,77 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                 {recording ? <Square size={13} fill="currentColor" /> : <Mic size={15} />}
               </button>
               <span className="tb-sep" />
-              <button type="button" className="tb-btn" title="Undo" onClick={() => exec('undo')}>
+              <button type="button" className="tb-btn" title="Undo" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('undo')}>
                 <Undo2 size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Redo" onClick={() => exec('redo')}>
+              <button type="button" className="tb-btn" title="Redo" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('redo')}>
                 <Redo2 size={15} />
               </button>
               <span className="tb-sep" />
-              <button type="button" className="tb-btn" title="Bold (Ctrl+B)" onClick={() => exec('bold')}>
+              <button type="button" className={`tb-btn ${activeFormats.bold ? 'active' : ''}`} title="Bold (Ctrl+B)" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('bold')}>
                 <Bold size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Italic (Ctrl+I)" onClick={() => exec('italic')}>
+              <button type="button" className={`tb-btn ${activeFormats.italic ? 'active' : ''}`} title="Italic (Ctrl+I)" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('italic')}>
                 <Italic size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Underline (Ctrl+U)" onClick={() => exec('underline')}>
+              <button type="button" className={`tb-btn ${activeFormats.underline ? 'active' : ''}`} title="Underline (Ctrl+U)" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('underline')}>
                 <Underline size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Strikethrough" onClick={() => exec('strikeThrough')}>
+              <button type="button" className={`tb-btn ${activeFormats.strikeThrough ? 'active' : ''}`} title="Strikethrough" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('strikeThrough')}>
                 <Strikethrough size={15} />
               </button>
-              <div style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  className="tb-btn"
-                  title="Text color"
-                  onClick={() => {
-                    setColorOpen((v) => !v);
-                    setMoreOpen(false);
-                    setMoodOpen(false);
-                    setTagOpen(false);
-                  }}
-                >
-                  <Palette size={15} />
-                </button>
-                {colorOpen && (
-                  <div className="tb-popover color-row">
-                    {EDITOR_TEXT_COLORS.map((c) => (
-                      <button
-                        key={c.label}
-                        type="button"
-                        className="color-dot-btn"
-                        style={{ background: c.value || 'var(--text-primary)' }}
-                        title={c.label}
-                        onClick={() => {
-                          exec('foreColor', c.value || 'inherit');
-                          setColorOpen(false);
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
+              <button
+                ref={colorBtnRef}
+                type="button"
+                className={`tb-btn tb-color-btn ${colorOpen ? 'active' : ''}`}
+                title="Text color"
+                aria-label="Text color"
+                aria-expanded={colorOpen}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  saveCurrentRange();
+                }}
+                onClick={() => {
+                  saveCurrentRange();
+                  setColorOpen((prev) => {
+                    const next = !prev;
+                    if (next) setColorPos(computePopoverPos(colorBtnRef.current, 236));
+                    return next;
+                  });
+                  setMoreOpen(false);
+                  setMoodOpen(false);
+                  setTagOpen(false);
+                }}
+              >
+                <Palette size={15} />
+                <span
+                  className="tb-color-indicator"
+                  style={{ background: activeColor || 'var(--accent)' }}
+                  aria-hidden="true"
+                />
+              </button>
               <span className="tb-sep" />
-              <button type="button" className="tb-btn" title="Bullet list" onClick={() => exec('insertUnorderedList')}>
+              <button type="button" className={`tb-btn ${activeFormats.insertUnorderedList ? 'active' : ''}`} title="Bullet list" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('insertUnorderedList')}>
                 <List size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Numbered list" onClick={() => exec('insertOrderedList')}>
+              <button type="button" className={`tb-btn ${activeFormats.insertOrderedList ? 'active' : ''}`} title="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('insertOrderedList')}>
                 <ListOrdered size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Checklist" onClick={insertChecklistItem}>
+              <button type="button" className="tb-btn" title="Checklist" onMouseDown={(e) => e.preventDefault()} onClick={insertChecklistItem}>
                 <CheckSquare size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Outdent" onClick={() => exec('outdent')}>
+              <button type="button" className="tb-btn" title="Outdent" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('outdent')}>
                 <Outdent size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Indent" onClick={() => exec('indent')}>
+              <button type="button" className="tb-btn" title="Indent" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('indent')}>
                 <Indent size={15} />
               </button>
               <span className="tb-sep" />
               <select
                 className="tb-select"
                 value={blockType}
+                onMouseDown={saveCurrentRange}
+                onFocus={saveCurrentRange}
                 onChange={(e) => handleBlockChange(e.target.value)}
                 title="Text style"
               >
@@ -841,44 +999,59 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                 <option value="H2">Heading 2</option>
                 <option value="BLOCKQUOTE">Quote</option>
               </select>
-              <button type="button" className="tb-btn" title="Align left" onClick={() => exec('justifyLeft')}>
+              <button type="button" className={`tb-btn ${activeFormats.justifyLeft ? 'active' : ''}`} title="Align left" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('justifyLeft')}>
                 <AlignLeft size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Align center" onClick={() => exec('justifyCenter')}>
+              <button type="button" className={`tb-btn ${activeFormats.justifyCenter ? 'active' : ''}`} title="Align center" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('justifyCenter')}>
                 <AlignCenter size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Align right" onClick={() => exec('justifyRight')}>
+              <button type="button" className={`tb-btn ${activeFormats.justifyRight ? 'active' : ''}`} title="Align right" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('justifyRight')}>
                 <AlignRight size={15} />
               </button>
               <span className="tb-sep" />
-              <button type="button" className="tb-btn" title="Insert link" onClick={handleInsertLink}>
+              <button type="button" className="tb-btn" title="Insert link" onMouseDown={(e) => { e.preventDefault(); saveCurrentRange(); }} onClick={handleInsertLink}>
                 <Link2 size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Horizontal line" onClick={() => exec('insertHorizontalRule')}>
+              <button type="button" className="tb-btn" title="Horizontal line" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('insertHorizontalRule')}>
                 <Minus size={15} />
               </button>
               <button
                 type="button"
                 className={`tb-btn ${rtlOverride ? 'active' : ''}`}
                 title="Toggle RTL direction"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setRtlOverride((v) => !v)}
               >
                 <ArrowLeftRight size={15} />
               </button>
-              <button type="button" className="tb-btn" title="Clear formatting" onClick={() => exec('removeFormat')}>
+              <button type="button" className="tb-btn" title="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={handleClearFormatting}>
                 <RemoveFormatting size={15} />
               </button>
               <span className="tb-sep" />
-              <button type="button" className={`tb-btn ${entry.isPinned ? 'active' : ''}`} title="Pin" onClick={() => void handleInstantPatch({ isPinned: !entry.isPinned })}>
-                <Pin size={14} />
+              <button
+                type="button"
+                className={`tb-btn ${isPinned ? 'active pin-active' : ''}`}
+                title={isPinned ? 'Unpin page' : 'Pin page to top'}
+                aria-label={isPinned ? 'Unpin page' : 'Pin page to top'}
+                aria-pressed={isPinned}
+                onClick={() => void handleTogglePin()}
+              >
+                <Pin size={14} fill={isPinned ? 'currentColor' : 'none'} />
               </button>
-              <button type="button" className={`tb-btn ${entry.isFavorite ? 'active' : ''}`} title="Favorite" onClick={() => void handleInstantPatch({ isFavorite: !entry.isFavorite })}>
-                <Star size={14} fill={entry.isFavorite ? 'currentColor' : 'none'} />
+              <button
+                type="button"
+                className={`tb-btn ${isFavorite ? 'active star-active' : ''}`}
+                title={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                aria-label={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                aria-pressed={isFavorite}
+                onClick={() => void handleToggleFavorite()}
+              >
+                <Star size={14} fill={isFavorite ? 'currentColor' : 'none'} />
               </button>
-              <button type="button" className="tb-btn" title="Duplicate entry" onClick={() => void handleDuplicate()}>
+              <button type="button" className="tb-btn" title="Duplicate page" onClick={() => void handleDuplicate()}>
                 <Copy size={14} />
               </button>
-              <button type="button" className="tb-btn" title="Export entry as TXT" onClick={handleExportSingle}>
+              <button type="button" className="tb-btn" title="Export page as TXT" onClick={handleExportSingle}>
                 <Share2 size={14} />
               </button>
               {isEntryProtected ? (
@@ -887,7 +1060,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                     <button
                       type="button"
                       className="tb-btn active"
-                      title="Re-lock this entry"
+                      title="Re-lock this page"
                       onClick={() => {
                         flushPendingSave();
                         onRelockEntry(entry);
@@ -900,7 +1073,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                     <button
                       type="button"
                       className="tb-btn"
-                      title="Remove lock from this entry"
+                      title="Remove lock from this page"
                       onClick={() => onRemoveEntryLock(entry)}
                     >
                       <Unlock size={14} />
@@ -912,7 +1085,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                   <button
                     type="button"
                     className="tb-btn"
-                    title="Lock this entry"
+                    title="Lock this page"
                     onClick={() => {
                       flushPendingSave();
                       onLockEntry(entry);
@@ -926,65 +1099,97 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                 type="button"
                 className="tb-btn danger tb-delete-btn"
                 title="Move to Deleted"
-                aria-label="Move entry to Deleted"
+                aria-label="Move page to Deleted"
                 onClick={() => setDeleteConfirmMode('trash')}
               >
                 <Trash2 size={14} />
               </button>
-              <div style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  className="tb-btn"
-                  title="More options"
-                  onClick={() => {
-                    setMoreOpen((v) => !v);
-                    setColorOpen(false);
-                    setMoodOpen(false);
-                    setTagOpen(false);
-                  }}
-                >
-                  <MoreHorizontal size={15} />
-                </button>
-                {moreOpen && (
-                  <div className="tb-popover more-menu">
-                    <label className="setting-row-desc" style={{ padding: '4px 8px 2px' }}>Entry date &amp; time</label>
-                    <input
-                      type="datetime-local"
-                      className="editor-date-input"
-                      style={{ width: '100%' }}
-                      max={maxLocalDatetime}
-                      value={entryDate}
-                      onChange={(e) => {
-                        const next = e.target.value;
-                        if (!next) return;
-                        const todayKey = maxLocalDatetime.slice(0, 10);
-                        if (next.slice(0, 10) > todayKey) {
-                          onNotify('Future dates cannot be selected until that day arrives.', true);
-                          return;
-                        }
-                        setEntryDate(next);
-                        scheduleAutoSave({ entryDate: `${next}:00` });
-                      }}
-                    />
-                    <button type="button" className="tag-popover-item" onClick={() => { window.print(); setMoreOpen(false); }}>
-                      Print / Save as PDF
-                    </button>
-                  </div>
-                )}
-              </div>
+              <button
+                ref={moreBtnRef}
+                type="button"
+                className={`tb-btn ${moreOpen ? 'active' : ''}`}
+                title="More options"
+                aria-label="More options"
+                aria-expanded={moreOpen}
+                onClick={() => {
+                  setMoreOpen((prev) => {
+                    const next = !prev;
+                    if (next) setMorePos(computePopoverPos(moreBtnRef.current, 230));
+                    return next;
+                  });
+                  setColorOpen(false);
+                  setMoodOpen(false);
+                  setTagOpen(false);
+                }}
+              >
+                <MoreHorizontal size={15} />
+              </button>
             </>
           )}
         </div>
+
+        {/* Rendered outside .rich-toolbar-scroll so popovers NEVER clip on mobile or narrow desktop */}
+        {colorOpen && !readOnly && (
+          <div
+            className="tb-popover color-row tb-popover-fixed"
+            style={colorPos ? { top: colorPos.top, left: colorPos.left } : undefined}
+          >
+            {EDITOR_TEXT_COLORS.map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                className={`color-dot-btn ${activeColor === c.value ? 'selected' : ''}`}
+                style={{ background: c.value || 'var(--text-primary)' }}
+                title={c.label}
+                aria-label={`Color ${c.label}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                }}
+                onClick={() => applyTextColor(c.value)}
+              />
+            ))}
+          </div>
+        )}
+
+        {moreOpen && !readOnly && (
+          <div
+            className="tb-popover more-menu tb-popover-fixed"
+            style={morePos ? { top: morePos.top, left: morePos.left } : undefined}
+          >
+            <label className="setting-row-desc" style={{ padding: '4px 8px 2px' }}>Page date &amp; time</label>
+            <input
+              type="datetime-local"
+              className="editor-date-input"
+              style={{ width: '100%' }}
+              max={maxLocalDatetime}
+              value={entryDate}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (!next) return;
+                const todayKey = maxLocalDatetime.slice(0, 10);
+                if (next.slice(0, 10) > todayKey) {
+                  onNotify('Future dates cannot be selected until that day arrives.', true);
+                  return;
+                }
+                setEntryDate(next);
+                scheduleAutoSave({ entryDate: `${next}:00` });
+              }}
+            />
+            <button type="button" className="tag-popover-item" onClick={() => { window.print(); setMoreOpen(false); }}>
+              Print / Save as PDF
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Entry Forward / Backward Pagination & Swipe Bar */}
+      {/* Page Forward / Backward Pagination & Swipe Bar */}
       {hasPager && (
-        <div className="entry-pager-bar" aria-label="Entry navigation">
+        <div className="entry-pager-bar" aria-label="Page navigation">
           <button
             type="button"
             className="entry-pager-btn"
             disabled={backwardCount <= 0}
-            title={backwardCount > 0 ? `Previous entry (${backwardCount} before) — Alt+Left` : 'First entry'}
+            title={backwardCount > 0 ? `Previous page (${backwardCount} before) — Alt+Left` : 'First page'}
             onClick={() => {
               flushPendingSave();
               onNavigatePrev?.();
@@ -1001,7 +1206,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
             type="button"
             className="entry-pager-btn"
             disabled={forwardCount <= 0}
-            title={forwardCount > 0 ? `Next entry (${forwardCount} remaining) — Alt+Right` : 'Last entry'}
+            title={forwardCount > 0 ? `Next page (${forwardCount} remaining) — Alt+Right` : 'Last page'}
             onClick={() => {
               flushPendingSave();
               onNavigateNext?.();
@@ -1080,7 +1285,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
             <textarea
               rows={1}
               className="editor-title-input"
-              placeholder="Entry title"
+              placeholder="Page title"
               readOnly={readOnly}
               spellCheck={settings.checkSpelling}
               style={{
@@ -1276,11 +1481,11 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
 
       <ConfirmModal
         open={deleteConfirmMode !== null}
-        title={deleteConfirmMode === 'permanent' ? 'Delete entry permanently?' : 'Move entry to Deleted?'}
+        title={deleteConfirmMode === 'permanent' ? 'Delete page permanently?' : 'Move page to Deleted?'}
         message={
           deleteConfirmMode === 'permanent'
-            ? `${title.trim() ? `"${title.trim()}"` : 'This entry'} and its voice notes will be permanently removed. This cannot be undone.`
-            : `${title.trim() ? `"${title.trim()}"` : 'This entry'} will be moved to Deleted. You can restore it anytime from Deleted.`
+            ? `${title.trim() ? `"${title.trim()}"` : 'This page'} and its voice notes will be permanently removed. This cannot be undone.`
+            : `${title.trim() ? `"${title.trim()}"` : 'This page'} will be moved to Deleted. You can restore it anytime from Deleted.`
         }
         warning={deleteWarning}
         confirmLabel={deleteConfirmMode === 'permanent' ? 'Delete forever' : 'Move to Deleted'}

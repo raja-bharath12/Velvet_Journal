@@ -653,6 +653,7 @@ export const offlineApi = {
       });
     }
     if (params.date) list = list.filter((e) => e.entryDate.slice(0, 10) === String(params.date));
+    if (params.favorite === '1' || params.favorite === true) list = list.filter((e) => e.isFavorite);
     list.sort((a, b) => {
       if (isDel) return (b.deletedAt || '').localeCompare(a.deletedAt || '');
       if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
@@ -689,7 +690,7 @@ export const offlineApi = {
     }
     return { entries: out };
   },
-  createEntry: async (payload: { title?: string; body?: string; bodyHtml?: string; mood?: number | null; entryDate?: string; tagIds?: string[] }) => {
+  createEntry: async (payload: { title?: string; body?: string; bodyHtml?: string; mood?: number | null; entryDate?: string; tagIds?: string[]; isFavorite?: boolean }) => {
     const db = load();
     const now = new Date();
     const iso = payload.entryDate ? (payload.entryDate.length === 10 ? `${payload.entryDate}T${localIso(now).slice(11)}` : payload.entryDate.slice(0, 19)) : localIso(now);
@@ -704,7 +705,7 @@ export const offlineApi = {
       mood: payload.mood ?? null,
       entryDate: iso,
       isPinned: false,
-      isFavorite: false,
+      isFavorite: Boolean(payload.isFavorite),
       deletedAt: null,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),

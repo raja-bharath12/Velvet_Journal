@@ -270,7 +270,7 @@ export interface Idea {
   createdAt: string;
 }
 
-export type ActiveView = 'entries' | 'calendar' | 'explore' | 'deleted' | 'tag';
+export type ActiveView = 'entries' | 'favorites' | 'calendar' | 'explore' | 'deleted' | 'tag';
 
 export type SettingsSection =
   | 'appearance'

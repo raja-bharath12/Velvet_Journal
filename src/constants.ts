@@ -96,7 +96,8 @@ export const LANGUAGES = [
 const UI_STRINGS: Record<string, Record<string, string>> = {
   en: {
     search: 'Search',
-    entries: 'Entries',
+    entries: 'Pages',
+    favorites: 'Favorites',
     calendar: 'Calendar',
     explore: 'Explore',
     gallery: 'Gallery',
@@ -105,10 +106,10 @@ const UI_STRINGS: Record<string, Record<string, string>> = {
     deleted: 'Deleted',
     suggestIdea: 'Suggest an idea',
     settings: 'Settings',
-    newEntry: 'New entry',
-    pickEntry: 'Pick an entry',
+    newEntry: 'New page',
+    pickEntry: 'Pick a page',
     noImages: 'No images yet',
-    noImagesDesc: 'All the images from your entries will appear here',
+    noImagesDesc: 'All the images from your pages will appear here',
     saved: 'Saved',
     saving: 'Saving…',
   },

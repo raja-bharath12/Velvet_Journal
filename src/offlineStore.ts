@@ -858,8 +858,13 @@ export const offlineApi = {
   },
   deleteEntry: async (id: string, permanent = false) => {
     const db = load();
-    if ((db.lockedEntryIds || []).includes(id) && !sessionUnlockedEntryIds.has(id)) {
-      throw new Error('This entry is locked. Unlock it before deleting.');
+    const target = db.entries.find((e) => e.id === id);
+    const alreadyInTrash = Boolean(target?.deletedAt);
+    // Inside Deleted/Trash, permanent deletion works for ALL pages (locked or unlocked, old day or today).
+    if (!(permanent && alreadyInTrash)) {
+      if ((db.lockedEntryIds || []).includes(id) && !sessionUnlockedEntryIds.has(id)) {
+        throw new Error('This entry is locked. Unlock it before deleting.');
+      }
     }
     if (permanent) {
       db.entries = db.entries.filter((e) => e.id !== id);
@@ -868,7 +873,6 @@ export const offlineApi = {
       save(db);
       return { ok: true, permanent: true };
     }
-    const target = db.entries.find((e) => e.id === id);
     if (target) {
       target.deletedAt = new Date().toISOString();
       target.isPinned = false;
@@ -909,42 +913,30 @@ export const offlineApi = {
   },
   bulkDeleteEntries: async (ids: string[]) => {
     const db = load();
-    const lockedIds = new Set(db.lockedEntryIds || []);
     const targetSet = new Set(ids);
     let deletedCount = 0;
-    let skippedLocked = 0;
     db.entries = db.entries.filter((e) => {
       if (!e.deletedAt || !targetSet.has(e.id)) return true;
-      if (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)) {
-        skippedLocked += 1;
-        return true;
-      }
       deletedCount += 1;
       db.lockedEntryIds = (db.lockedEntryIds || []).filter((x) => x !== e.id);
       sessionUnlockedEntryIds.delete(e.id);
       return false;
     });
     save(db);
-    return { ok: true, deletedCount, skippedLocked, skippedPastLocked: 0 };
+    return { ok: true, deletedCount, skippedLocked: 0, skippedPastLocked: 0 };
   },
   emptyTrash: async () => {
     const db = load();
-    const lockedIds = new Set(db.lockedEntryIds || []);
     let deletedCount = 0;
-    let skippedLocked = 0;
     db.entries = db.entries.filter((e) => {
       if (!e.deletedAt) return true;
-      if (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)) {
-        skippedLocked += 1;
-        return true;
-      }
       deletedCount += 1;
       db.lockedEntryIds = (db.lockedEntryIds || []).filter((x) => x !== e.id);
       sessionUnlockedEntryIds.delete(e.id);
       return false;
     });
     save(db);
-    return { ok: true, deletedCount, skippedLocked, skippedPastLocked: 0 };
+    return { ok: true, deletedCount, skippedLocked: 0, skippedPastLocked: 0 };
   },
   uploadAttachments: async (entryId: string, files: File[]) => {
     const db = load();

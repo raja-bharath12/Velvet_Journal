@@ -382,17 +382,25 @@ router.delete('/entries/:id', (req, res) => {
   const existing = db.prepare(`SELECT * FROM entries WHERE id = ? AND user_id = ?`).get(req.params.id, req.user.id);
   if (!existing) return res.status(404).json({ error: 'Entry not found' });
   const existingDk = dateKeyFromIso(existing.entry_date);
-  if (isEntryLockedForSession(req.user.id, req.session.id, existing.id)) {
-    return res.status(423).json({ error: 'This entry is locked. Unlock it before deleting.', entryLocked: true, entryId: existing.id });
-  }
-  if (isPastEditLockedForSession(req.user, req.session, existingDk, req)) {
-    return res.status(423).json({ error: 'Past entries are read-only. Unlock past-date editing before deleting.', pastEditLocked: true });
+  const permanent = req.query.permanent === 'true' || req.query.permanent === '1';
+  const alreadyInTrash = Boolean(existing.deleted_at);
+
+  // Inside Deleted/Trash, permanent deletion works for ALL pages (locked or unlocked, past or today).
+  // Active (non-trashed) pages keep strict entry-lock and past-date protections.
+  if (!(permanent && alreadyInTrash)) {
+    if (isEntryLockedForSession(req.user.id, req.session.id, existing.id)) {
+      return res.status(423).json({ error: 'This entry is locked. Unlock it before deleting.', entryLocked: true, entryId: existing.id });
+    }
+    if (isPastEditLockedForSession(req.user, req.session, existingDk, req)) {
+      return res.status(423).json({ error: 'Past entries are read-only. Unlock past-date editing before deleting.', pastEditLocked: true });
+    }
   }
 
-  const permanent = req.query.permanent === 'true' || req.query.permanent === '1';
   if (permanent) {
     const attachments = db.prepare(`SELECT filename FROM attachments WHERE entry_id = ? AND user_id = ?`).all(existing.id, req.user.id);
     for (const a of attachments) removeUploadedFile(a.filename);
+    db.prepare(`DELETE FROM locked_entries WHERE entry_id = ? AND user_id = ?`).run(existing.id, req.user.id);
+    db.prepare(`DELETE FROM session_unlocked_entries WHERE entry_id = ?`).run(existing.id);
     db.prepare(`DELETE FROM entries WHERE id = ? AND user_id = ?`).run(existing.id, req.user.id);
     return res.json({ ok: true, permanent: true });
   }
@@ -455,56 +463,42 @@ router.post('/entries/bulk-delete', (req, res) => {
     : [];
   if (ids.length === 0) return res.status(400).json({ error: 'No pages selected.' });
 
-  const lockedSet = getLockedEntrySet(req.user.id);
-  const unlockedSet = getUnlockedEntrySet(req.session.id);
+  // Inside Deleted/Trash, allow permanently deleting all selected trashed pages (locked or unlocked, past or today).
   let deletedCount = 0;
-  let skippedLocked = 0;
-  let skippedPastLocked = 0;
-  const getStmt = db.prepare(`SELECT id, entry_date FROM entries WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL`);
+  const getStmt = db.prepare(`SELECT id FROM entries WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL`);
   const attStmt = db.prepare(`SELECT filename FROM attachments WHERE entry_id = ? AND user_id = ?`);
+  const delLockStmt = db.prepare(`DELETE FROM locked_entries WHERE entry_id = ? AND user_id = ?`);
+  const delSessionUnlockStmt = db.prepare(`DELETE FROM session_unlocked_entries WHERE entry_id = ?`);
   const delStmt = db.prepare(`DELETE FROM entries WHERE id = ? AND user_id = ?`);
 
   for (const id of ids) {
     const row = getStmt.get(id, req.user.id);
     if (!row) continue;
-    if (lockedSet.has(row.id) && !unlockedSet.has(row.id)) {
-      skippedLocked += 1;
-      continue;
-    }
-    if (isPastEditLockedForSession(req.user, req.session, dateKeyFromIso(row.entry_date), req)) {
-      skippedPastLocked += 1;
-      continue;
-    }
     for (const a of attStmt.all(row.id, req.user.id)) removeUploadedFile(a.filename);
+    delLockStmt.run(row.id, req.user.id);
+    delSessionUnlockStmt.run(row.id);
     delStmt.run(row.id, req.user.id);
     deletedCount += 1;
   }
-  return res.json({ ok: true, deletedCount, skippedLocked, skippedPastLocked });
+  return res.json({ ok: true, deletedCount, skippedLocked: 0, skippedPastLocked: 0 });
 });
 
 router.post('/entries/empty-trash', (req, res) => {
-  const trashed = db.prepare(`SELECT id, entry_date FROM entries WHERE user_id = ? AND deleted_at IS NOT NULL`).all(req.user.id);
-  const lockedSet = getLockedEntrySet(req.user.id);
-  const unlockedSet = getUnlockedEntrySet(req.session.id);
+  // Inside Deleted/Trash, empty-trash permanently removes ALL trashed pages (locked or unlocked, past or today).
+  const trashed = db.prepare(`SELECT id FROM entries WHERE user_id = ? AND deleted_at IS NOT NULL`).all(req.user.id);
+  const attStmt = db.prepare(`SELECT filename FROM attachments WHERE entry_id = ? AND user_id = ?`);
+  const delLockStmt = db.prepare(`DELETE FROM locked_entries WHERE entry_id = ? AND user_id = ?`);
+  const delSessionUnlockStmt = db.prepare(`DELETE FROM session_unlocked_entries WHERE entry_id = ?`);
+  const delStmt = db.prepare(`DELETE FROM entries WHERE id = ? AND user_id = ?`);
   let deletedCount = 0;
-  let skippedLocked = 0;
-  let skippedPastLocked = 0;
   for (const row of trashed) {
-    const dk = dateKeyFromIso(row.entry_date);
-    if (lockedSet.has(row.id) && !unlockedSet.has(row.id)) {
-      skippedLocked += 1;
-      continue;
-    }
-    if (isPastEditLockedForSession(req.user, req.session, dk, req)) {
-      skippedPastLocked += 1;
-      continue;
-    }
-    const attachments = db.prepare(`SELECT filename FROM attachments WHERE entry_id = ?`).all(row.id);
-    for (const a of attachments) removeUploadedFile(a.filename);
-    db.prepare(`DELETE FROM entries WHERE id = ? AND user_id = ?`).run(row.id, req.user.id);
+    for (const a of attStmt.all(row.id, req.user.id)) removeUploadedFile(a.filename);
+    delLockStmt.run(row.id, req.user.id);
+    delSessionUnlockStmt.run(row.id);
+    delStmt.run(row.id, req.user.id);
     deletedCount += 1;
   }
-  return res.json({ ok: true, deletedCount, skippedLocked, skippedPastLocked });
+  return res.json({ ok: true, deletedCount, skippedLocked: 0, skippedPastLocked: 0 });
 });
 
 router.post('/entries/:id/attachments', (req, res) => {

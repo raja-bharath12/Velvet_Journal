@@ -127,8 +127,17 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   const isEntryLockedCheck = (e: Entry) =>
     Boolean(e.isEntryLocked || e.isDayLocked || (lockedSet.has(e.id) && !unlockedSet.has(e.id)));
 
-  const selectableDeletedIds =
-    mode === 'deleted' ? entries.filter((e) => !isEntryLockedCheck(e)).map((e) => e.id) : [];
+  const selectableDeletedIds = mode === 'deleted' ? entries.map((e) => e.id) : [];
+  const lockedDeletedCount =
+    mode === 'deleted' ? entries.filter((e) => isEntryLockedCheck(e)).length : 0;
+  const selectedLockedCount =
+    mode === 'deleted'
+      ? entries.filter((e) => selectedDeletedIds.has(e.id) && isEntryLockedCheck(e)).length
+      : 0;
+  const bulkConfirmLockedCount =
+    bulkDeleteConfirmIds && mode === 'deleted'
+      ? entries.filter((e) => bulkDeleteConfirmIds.includes(e.id) && isEntryLockedCheck(e)).length
+      : 0;
   const allSelectableChecked =
     selectableDeletedIds.length > 0 && selectableDeletedIds.every((id) => selectedDeletedIds.has(id));
   const someSelectableChecked =
@@ -140,13 +149,13 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
     }
   }, [someSelectableChecked]);
 
-  // Prune any selected IDs that are no longer in the deleted list (e.g. after restore/delete/lock)
+  // Prune any selected IDs that are no longer in the deleted list (e.g. after restore/delete)
   useEffect(() => {
     if (mode !== 'deleted') {
       if (selectedDeletedIds.size > 0) setSelectedDeletedIds(new Set());
       return;
     }
-    const valid = new Set(entries.filter((e) => !isEntryLockedCheck(e)).map((e) => e.id));
+    const valid = new Set(entries.map((e) => e.id));
     setSelectedDeletedIds((prev) => {
       let changed = false;
       const next = new Set<string>();
@@ -324,10 +333,10 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
             </label>
             <span className="deleted-toolbar-count">
               {selectedDeletedIds.size > 0
-                ? `${selectedDeletedIds.size} selected`
+                ? `${selectedDeletedIds.size} selected${selectedLockedCount > 0 ? ` (${selectedLockedCount} locked)` : ''}`
                 : `${entries.length} ${entries.length === 1 ? 'page' : 'pages'}`}
-              {entries.length > selectableDeletedIds.length && (
-                <> • {entries.length - selectableDeletedIds.length} locked</>
+              {selectedDeletedIds.size === 0 && lockedDeletedCount > 0 && (
+                <> • {lockedDeletedCount} locked</>
               )}
             </span>
             {selectedDeletedIds.size > 0 && (
@@ -364,7 +373,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
             ) : (
               entries.map((entry) => {
                 const isLocked = isEntryLockedCheck(entry);
-                const checked = !isLocked && selectedDeletedIds.has(entry.id);
+                const checked = selectedDeletedIds.has(entry.id);
                 const deletedLabel = entry.deletedAt
                   ? `Deleted ${new Date(entry.deletedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
                   : '';
@@ -372,19 +381,17 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                   <div
                     key={entry.id}
                     className={`deleted-row ${checked ? 'selected' : ''} ${isLocked ? 'locked' : ''}`}
-                    onClick={() => {
-                      if (!isLocked) toggleSelectDeleted(entry.id);
-                    }}
+                    onClick={() => toggleSelectDeleted(entry.id)}
                   >
                     <label
                       className="deleted-row-check"
                       onClick={(ev) => ev.stopPropagation()}
-                      title={isLocked ? 'Unlock this page before selecting' : 'Select page'}
+                      title="Select page"
                     >
                       <input
                         type="checkbox"
                         checked={checked}
-                        disabled={isLocked || bulkBusy}
+                        disabled={bulkBusy}
                         onChange={() => toggleSelectDeleted(entry.id)}
                       />
                     </label>
@@ -402,20 +409,30 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                       </div>
                       <p className="deleted-row-excerpt">
                         {isLocked
-                          ? 'Unlock this page with your page-lock password to read, restore, or delete it.'
+                          ? 'Unlock to read or restore. You can still delete this page permanently.'
                           : entry.body || 'Empty page'}
                       </p>
                     </div>
 
                     <div className="deleted-row-actions" onClick={(ev) => ev.stopPropagation()}>
                       {isLocked ? (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-primary"
-                          onClick={() => onUnlockEntry(entry)}
-                        >
-                          <Unlock size={13} /> Unlock
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => onUnlockEntry(entry)}
+                          >
+                            <Unlock size={13} /> Unlock
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            disabled={bulkBusy}
+                            onClick={() => setBulkDeleteConfirmIds([entry.id])}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        </>
                       ) : (
                         <>
                           <button
@@ -806,8 +823,16 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
         }
         message={
           bulkDeleteConfirmIds && bulkDeleteConfirmIds.length > 1
-            ? `These ${bulkDeleteConfirmIds.length} selected pages and their voice notes will be permanently removed. This cannot be undone.`
-            : 'This page and its voice notes will be permanently removed. This cannot be undone.'
+            ? `These ${bulkDeleteConfirmIds.length} selected pages and their voice notes will be permanently removed.${
+                bulkConfirmLockedCount > 0
+                  ? ` Includes ${bulkConfirmLockedCount} locked ${bulkConfirmLockedCount === 1 ? 'page' : 'pages'}, deleted without unlocking.`
+                  : ''
+              } This cannot be undone.`
+            : `${
+                bulkConfirmLockedCount > 0
+                  ? 'This locked page and its voice notes will be permanently removed without unlocking. '
+                  : 'This page and its voice notes will be permanently removed. '
+              }This cannot be undone.`
         }
         confirmLabel="Delete forever"
         cancelLabel="Cancel"
@@ -822,7 +847,11 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
       <ConfirmModal
         open={emptyTrashConfirmOpen}
         title="Empty Deleted folder?"
-        message={`Permanently delete all ${entries.length} ${entries.length === 1 ? 'page' : 'pages'} in Deleted? This cannot be undone.`}
+        message={`Permanently delete all ${entries.length} ${entries.length === 1 ? 'page' : 'pages'} in Deleted${
+          lockedDeletedCount > 0
+            ? ` (including ${lockedDeletedCount} locked ${lockedDeletedCount === 1 ? 'page' : 'pages'})`
+            : ''
+        }? This cannot be undone.`}
         confirmLabel="Empty trash"
         cancelLabel="Cancel"
         danger

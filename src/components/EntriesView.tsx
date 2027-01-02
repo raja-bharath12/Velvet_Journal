@@ -106,8 +106,12 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   filterDateLabel,
   onClearFilterDate,
 }) => {
-  const selectedIndex = entries.findIndex((e) => e.id === selectedEntryId);
-  const selected = selectedIndex >= 0 ? entries[selectedIndex] : null;
+  const visibleEntries =
+    mode === 'deleted'
+      ? entries.filter((e) => Boolean(e.deletedAt))
+      : entries.filter((e) => !e.deletedAt);
+  const selectedIndex = visibleEntries.findIndex((e) => e.id === selectedEntryId);
+  const selected = selectedIndex >= 0 ? visibleEntries[selectedIndex] : null;
   const lockedSet = new Set(lockedEntryIds || []);
   const unlockedSet = new Set(unlockedEntryIds || []);
   const [historyEvents, setHistoryEvents] = useState<HistoricalEvent[]>([]);
@@ -127,16 +131,16 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   const isEntryLockedCheck = (e: Entry) =>
     Boolean(e.isEntryLocked || e.isDayLocked || (lockedSet.has(e.id) && !unlockedSet.has(e.id)));
 
-  const selectableDeletedIds = mode === 'deleted' ? entries.map((e) => e.id) : [];
+  const selectableDeletedIds = mode === 'deleted' ? visibleEntries.map((e) => e.id) : [];
   const lockedDeletedCount =
-    mode === 'deleted' ? entries.filter((e) => isEntryLockedCheck(e)).length : 0;
+    mode === 'deleted' ? visibleEntries.filter((e) => isEntryLockedCheck(e)).length : 0;
   const selectedLockedCount =
     mode === 'deleted'
-      ? entries.filter((e) => selectedDeletedIds.has(e.id) && isEntryLockedCheck(e)).length
+      ? visibleEntries.filter((e) => selectedDeletedIds.has(e.id) && isEntryLockedCheck(e)).length
       : 0;
   const bulkConfirmLockedCount =
     bulkDeleteConfirmIds && mode === 'deleted'
-      ? entries.filter((e) => bulkDeleteConfirmIds.includes(e.id) && isEntryLockedCheck(e)).length
+      ? visibleEntries.filter((e) => bulkDeleteConfirmIds.includes(e.id) && isEntryLockedCheck(e)).length
       : 0;
   const allSelectableChecked =
     selectableDeletedIds.length > 0 && selectableDeletedIds.every((id) => selectedDeletedIds.has(id));
@@ -155,7 +159,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
       if (selectedDeletedIds.size > 0) setSelectedDeletedIds(new Set());
       return;
     }
-    const valid = new Set(entries.map((e) => e.id));
+    const valid = new Set(visibleEntries.map((e) => e.id));
     setSelectedDeletedIds((prev) => {
       let changed = false;
       const next = new Set<string>();
@@ -234,17 +238,17 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   };
 
   const backwardCount = selectedIndex >= 0 ? selectedIndex : 0;
-  const forwardCount = selectedIndex >= 0 ? Math.max(0, entries.length - 1 - selectedIndex) : 0;
+  const forwardCount = selectedIndex >= 0 ? Math.max(0, visibleEntries.length - 1 - selectedIndex) : 0;
 
   const navigateByDelta = (delta: -1 | 1) => {
     if (selectedIndex < 0) return;
     const nextIdx = selectedIndex + delta;
-    if (nextIdx < 0 || nextIdx >= entries.length) {
+    if (nextIdx < 0 || nextIdx >= visibleEntries.length) {
       onNotify(delta < 0 ? 'First page — no previous page' : 'Last page — no next page');
       return;
     }
     setSlideDir(delta > 0 ? 'next' : 'prev');
-    onSelectEntry(entries[nextIdx].id);
+    onSelectEntry(visibleEntries[nextIdx].id);
   };
 
   useEffect(() => {
@@ -259,7 +263,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   }, [mode]);
 
   const handleEmptyTrashConfirm = async () => {
-    if (entries.length === 0) return;
+    if (visibleEntries.length === 0) return;
     setEmptyTrashBusy(true);
     try {
       const res = await api.emptyTrash();
@@ -305,7 +309,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
         </div>
         <div className="main-header-actions">
           {mode === 'deleted' ? (
-            entries.length > 0 && (
+            visibleEntries.length > 0 && (
               <button type="button" className="btn btn-sm btn-danger" onClick={() => setEmptyTrashConfirmOpen(true)}>
                 <Trash2 size={14} /> Empty trash
               </button>
@@ -334,7 +338,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
             <span className="deleted-toolbar-count">
               {selectedDeletedIds.size > 0
                 ? `${selectedDeletedIds.size} selected${selectedLockedCount > 0 ? ` (${selectedLockedCount} locked)` : ''}`
-                : `${entries.length} ${entries.length === 1 ? 'page' : 'pages'}`}
+                : `${visibleEntries.length} ${visibleEntries.length === 1 ? 'page' : 'pages'}`}
               {selectedDeletedIds.size === 0 && lockedDeletedCount > 0 && (
                 <> • {lockedDeletedCount} locked</>
               )}
@@ -362,7 +366,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
           </div>
 
           <div className="deleted-list-scroll">
-            {entries.length === 0 ? (
+            {visibleEntries.length === 0 ? (
               <div className="empty-state" style={{ padding: '64px 20px' }}>
                 <div className="empty-state-icon">
                   <Trash2 size={44} strokeWidth={1.6} />
@@ -371,7 +375,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                 <p>Deleted pages appear here so you can restore them anytime or delete them permanently.</p>
               </div>
             ) : (
-              entries.map((entry) => {
+              visibleEntries.map((entry) => {
                 const isLocked = isEntryLockedCheck(entry);
                 const checked = selectedDeletedIds.has(entry.id);
                 const deletedLabel = entry.deletedAt
@@ -847,7 +851,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
       <ConfirmModal
         open={emptyTrashConfirmOpen}
         title="Empty Deleted folder?"
-        message={`Permanently delete all ${entries.length} ${entries.length === 1 ? 'page' : 'pages'} in Deleted${
+        message={`Permanently delete all ${visibleEntries.length} ${visibleEntries.length === 1 ? 'page' : 'pages'} in Deleted${
           lockedDeletedCount > 0
             ? ` (including ${lockedDeletedCount} locked ${lockedDeletedCount === 1 ? 'page' : 'pages'})`
             : ''

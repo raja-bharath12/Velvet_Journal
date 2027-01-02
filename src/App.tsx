@@ -118,6 +118,7 @@ export const App: React.FC = () => {
   );
   const lastReminderDayRef = useRef<string>('');
   const lastBackPressRef = useRef<number>(0);
+  const loadEntriesSeqRef = useRef<number>(0);
   const edgeSwipeRef = useRef<{ x: number; y: number; time: number; edge: 'left' | 'right' } | null>(null);
   const topSwipeRef = useRef<{ x: number; y: number; time: number; blocked: boolean } | null>(null);
   const TOP_VIEW_ORDER: Array<'entries' | 'calendar' | 'explore'> = ['entries', 'calendar', 'explore'];
@@ -444,6 +445,7 @@ export const App: React.FC = () => {
 
   const loadEntries = useCallback(async () => {
     if (!settings) return;
+    const seq = ++loadEntriesSeqRef.current;
     const isUnfiltered = !debouncedSearch && activeView !== 'tag' && activeView !== 'deleted' && activeView !== 'favorites' && !filterDate;
     const res = await api.getEntries({
       search: debouncedSearch || undefined,
@@ -453,6 +455,8 @@ export const App: React.FC = () => {
       deleted: activeView === 'deleted' ? '1' : '0',
       order: settings.entryOrder,
     });
+    // Ignore stale in-flight responses so active pages can never overwrite Deleted view (or vice versa)
+    if (seq !== loadEntriesSeqRef.current) return;
     setEntries(res.entries);
     if (isUnfiltered) {
       // Avoid double-fetching the entire entry list when feed is unfiltered!
@@ -820,6 +824,12 @@ export const App: React.FC = () => {
       tagsChanged;
 
     setEntries((prev) => {
+      if (activeView === 'deleted' && !updated.deletedAt) {
+        return prev.filter((e) => e.id !== updated.id);
+      }
+      if (activeView !== 'deleted' && updated.deletedAt) {
+        return prev.filter((e) => e.id !== updated.id);
+      }
       if (activeView === 'favorites' && !updated.isFavorite) {
         return prev.filter((e) => e.id !== updated.id);
       }
@@ -1166,7 +1176,11 @@ export const App: React.FC = () => {
                 : 'feed'
             }
             headerTitle={headerTitle}
-            entries={entries}
+            entries={
+              activeView === 'deleted'
+                ? entries.filter((e) => Boolean(e.deletedAt))
+                : entries.filter((e) => !e.deletedAt)
+            }
             onThisDay={onThisDay}
             tags={tags}
             settings={settings}

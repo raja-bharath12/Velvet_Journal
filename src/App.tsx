@@ -82,6 +82,10 @@ export const App: React.FC = () => {
 
   const [entries, setEntries] = useState<Entry[]>([]);
   const [allEntriesForCal, setAllEntriesForCal] = useState<Entry[]>([]);
+  const favoriteCount = useMemo(
+    () => allEntriesForCal.filter((e) => e.isFavorite && !e.deletedAt).length,
+    [allEntriesForCal]
+  );
   const [onThisDay, setOnThisDay] = useState<Entry[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [stats, setStats] = useState<StatsResponse | null>(null);
@@ -1043,10 +1047,6 @@ export const App: React.FC = () => {
   }
 
   const activeTag = tags.find((tg) => tg.id === selectedTagId) || null;
-  const favoriteCount = useMemo(
-    () => allEntriesForCal.filter((e) => e.isFavorite && !e.deletedAt).length,
-    [allEntriesForCal]
-  );
   const headerTitle =
     activeView === 'deleted'
       ? t(settings.language, 'deleted')

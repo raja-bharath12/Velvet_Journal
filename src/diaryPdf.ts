@@ -1,5 +1,26 @@
+import { registerPlugin } from '@capacitor/core';
 import { MOOD_META } from './constants';
+import { sanitizeEntryHtml } from './sanitizeHtml';
 import type { Entry } from './types';
+
+interface NativePdfExportPlugin {
+  savePdf(opts: { filename: string; base64: string; openAfterSave?: boolean }): Promise<{
+    ok: boolean;
+    savedPath: string;
+    filename: string;
+  }>;
+  printHtml(opts: { title: string; html: string }): Promise<{ ok: boolean }>;
+}
+
+const NativePdfExport = registerPlugin<NativePdfExportPlugin>('PdfExport');
+
+function isCapacitorAndroidPdf(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+  }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.() && cap.getPlatform?.() === 'android');
+}
 
 export type DiaryPdfThemeCategory = 'royal' | 'pastel' | 'modern' | 'classic';
 
@@ -506,11 +527,72 @@ export interface DiaryPdfOptions {
   favoritesOnly: boolean;
 }
 
+interface InlineStyle {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  color: string | null;
+}
+
+interface TextRun {
+  text: string;
+  style: InlineStyle;
+}
+
 interface ParsedBlock {
   kind: 'h1' | 'h2' | 'quote' | 'bullet' | 'numbered' | 'check' | 'hr' | 'p';
   text: string;
+  runs: TextRun[];
+  align?: 'left' | 'center' | 'right' | 'justify';
   index?: number;
   checked?: boolean;
+}
+
+const DEFAULT_INLINE_STYLE: InlineStyle = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  color: null,
+};
+
+const NAMED_COLORS: Record<string, string> = {
+  black: '#111111',
+  white: '#ffffff',
+  red: '#e53935',
+  blue: '#2563eb',
+  green: '#16a34a',
+  purple: '#7c3aed',
+  violet: '#7c3aed',
+  pink: '#ec4899',
+  rose: '#f43f5e',
+  orange: '#f97316',
+  amber: '#d97706',
+  yellow: '#ca8a04',
+  emerald: '#10b981',
+  teal: '#0d9488',
+  sky: '#0284c7',
+  indigo: '#4f46e5',
+  gray: '#6b7280',
+  grey: '#6b7280',
+};
+
+function parseColorToHex(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const s = String(raw).trim().toLowerCase();
+  if (!s || s === 'inherit' || s === 'initial' || s === 'transparent') return null;
+  if (/^#[0-9a-f]{3}$/.test(s)) {
+    return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+  }
+  if (/^#[0-9a-f]{6}$/.test(s)) return s;
+  if (/^#[0-9a-f]{8}$/.test(s)) return s.slice(0, 7);
+  const rgbMatch = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/);
+  if (rgbMatch) {
+    const toHex = (n: string) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0');
+    return `#${toHex(rgbMatch[1])}${toHex(rgbMatch[2])}${toHex(rgbMatch[3])}`;
+  }
+  return NAMED_COLORS[s] || null;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -520,8 +602,8 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-// Standard PDF core fonts only encode Latin-1 safely; strip unsupported emoji/control symbols gracefully.
-function cleanPdfText(raw: string): string {
+// Normalizes smart typography & NBSP while preserving Unicode emojis for inline sprite rendering
+function normalizeKeepEmoji(raw: string): string {
   return String(raw || '')
     .replace(/\u00a0/g, ' ')
     .replace(/[\u2018\u2019]/g, "'")
@@ -529,9 +611,130 @@ function cleanPdfText(raw: string): string {
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/\u2026/g, '...')
     .replace(/\u2022/g, '-')
-    .replace(/[^\x09\x0a\x0d\x20-\x7e\u00a1-\u00ff]/g, '')
-    .replace(/[ \t]+/g, ' ')
+    .replace(/[\r\n\t]+/g, ' ');
+}
+
+// Standard PDF core fonts only encode Latin-1 safely; strip unsupported emoji/control symbols gracefully.
+function cleanPdfText(raw: string): string {
+  return normalizeKeepEmoji(raw)
+    .replace(/[^\x20-\x7e\u00a1-\u00ff]/g, '')
+    .replace(/[ ]{2,}/g, ' ')
     .trim();
+}
+
+function cleanLatinSegment(raw: string): string {
+  return normalizeKeepEmoji(raw).replace(/[^\x20-\x7e\u00a1-\u00ff]/g, '');
+}
+
+function isEmojiGrapheme(g: string): boolean {
+  if (!g) return false;
+  if (g.length === 1 && g.charCodeAt(0) <= 0xff) return false;
+  if (/^[\u{1F1E6}-\u{1F1FF}]{2}$/u.test(g)) return true;
+  if (/[#*0-9]\uFE0F?\u20E3/u.test(g)) return true;
+  return /\p{Extended_Pictographic}/u.test(g);
+}
+
+function segmentGraphemes(text: string): string[] {
+  if (!text) return [];
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+      const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+      return Array.from(seg.segment(text), (s) => s.segment);
+    }
+  } catch {
+    // fallback below
+  }
+  return Array.from(text);
+}
+
+function mergeAdjacentRuns(runs: TextRun[]): TextRun[] {
+  const out: TextRun[] = [];
+  for (const r of runs) {
+    if (!r.text) continue;
+    const prev = out[out.length - 1];
+    if (
+      prev &&
+      prev.style.bold === r.style.bold &&
+      prev.style.italic === r.style.italic &&
+      prev.style.underline === r.style.underline &&
+      prev.style.strike === r.style.strike &&
+      prev.style.color === r.style.color
+    ) {
+      prev.text += r.text;
+    } else {
+      out.push({ text: r.text, style: { ...r.style } });
+    }
+  }
+  return out;
+}
+
+function trimRuns(runs: TextRun[]): TextRun[] {
+  const merged = mergeAdjacentRuns(
+    runs.map((r) => ({ text: r.text.replace(/[ ]{2,}/g, ' '), style: r.style }))
+  );
+  if (merged.length > 0) {
+    merged[0].text = merged[0].text.replace(/^ +/, '');
+    if (!merged[0].text) merged.shift();
+  }
+  if (merged.length > 0) {
+    const last = merged[merged.length - 1];
+    last.text = last.text.replace(/ +$/, '');
+    if (!last.text) merged.pop();
+  }
+  return merged;
+}
+
+function applyElementStyle(el: Element, base: InlineStyle): InlineStyle {
+  const next: InlineStyle = { ...base };
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'b' || tag === 'strong') next.bold = true;
+  if (tag === 'i' || tag === 'em') next.italic = true;
+  if (tag === 'u') next.underline = true;
+  if (tag === 's' || tag === 'strike' || tag === 'del') next.strike = true;
+  if (tag === 'a') {
+    next.underline = true;
+  }
+  if (tag === 'font') {
+    const col = parseColorToHex(el.getAttribute('color'));
+    if (col) next.color = col;
+  }
+  const styleAttr = el.getAttribute('style') || '';
+  if (styleAttr) {
+    for (const part of styleAttr.split(';')) {
+      const idx = part.indexOf(':');
+      if (idx <= 0) continue;
+      const prop = part.slice(0, idx).trim().toLowerCase();
+      const val = part.slice(idx + 1).trim().toLowerCase();
+      if (prop === 'font-weight') {
+        if (val === 'bold' || val === 'bolder' || (/^[6-9]00$/.test(val))) next.bold = true;
+        else if (val === 'normal' || val === 'lighter' || /^[1-4]00$/.test(val)) next.bold = false;
+      } else if (prop === 'font-style') {
+        if (val === 'italic' || val === 'oblique') next.italic = true;
+        else if (val === 'normal') next.italic = false;
+      } else if (prop === 'text-decoration' || prop === 'text-decoration-line') {
+        if (val.includes('none')) {
+          next.underline = false;
+          next.strike = false;
+        }
+        if (val.includes('underline')) next.underline = true;
+        if (val.includes('line-through')) next.strike = true;
+      } else if (prop === 'color') {
+        const col = parseColorToHex(val);
+        if (col) next.color = col;
+      }
+    }
+  }
+  return next;
+}
+
+function getElementAlign(el: Element): ParsedBlock['align'] {
+  const styleAttr = el.getAttribute('style') || '';
+  const m = styleAttr.match(/text-align\s*:\s*(left|center|right|justify|start|end)/i);
+  if (!m) return undefined;
+  const v = m[1].toLowerCase();
+  if (v === 'center' || v === 'right' || v === 'justify') return v;
+  if (v === 'end') return 'right';
+  return 'left';
 }
 
 function containsNonLatin(entries: Entry[]): boolean {
@@ -547,77 +750,277 @@ function parseEntryToBlocks(entry: Entry): ParsedBlock[] {
   if (!html || typeof DOMParser === 'undefined') {
     const lines = String(entry.body || '').split(/\r?\n/);
     return lines
-      .map((l) => l.trim())
+      .map((l) => normalizeKeepEmoji(l).trim())
       .filter(Boolean)
-      .map((text) => ({ kind: 'p' as const, text: cleanPdfText(text) }))
-      .filter((b) => b.text.length > 0);
+      .map((text) => ({
+        kind: 'p' as const,
+        text,
+        runs: [{ text, style: { ...DEFAULT_INLINE_STYLE } }],
+      }));
   }
 
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const blocks: ParsedBlock[] = [];
 
-  const pushText = (kind: ParsedBlock['kind'], txt: string, extra?: Partial<ParsedBlock>) => {
-    const cleaned = cleanPdfText(txt);
-    if (!cleaned && kind !== 'hr') return;
-    blocks.push({ kind, text: cleaned, ...extra });
+  const pushRuns = (
+    kind: ParsedBlock['kind'],
+    rawRuns: TextRun[],
+    extra?: Omit<Partial<ParsedBlock>, 'runs' | 'text' | 'kind'>
+  ) => {
+    const runs = trimRuns(rawRuns);
+    const text = runs.map((r) => r.text).join('').trim();
+    if (!text && kind !== 'hr') return;
+    blocks.push({ kind, text, runs, ...extra });
   };
 
-  const walk = (node: Node) => {
+  // Splits inline subtree on <br> while preserving bold/italic/underline/strikethrough/color & emojis
+  const collectInlineLines = (container: Node, baseStyle: InlineStyle): TextRun[][] => {
+    const lines: TextRun[][] = [[]];
+    const visit = (node: Node, style: InlineStyle) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const txt = normalizeKeepEmoji(node.nodeValue || '');
+        if (txt) lines[lines.length - 1].push({ text: txt, style });
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const el = node as Element;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'script' || tag === 'style') return;
+      if (tag === 'br') {
+        lines.push([]);
+        return;
+      }
+      const nextStyle = applyElementStyle(el, style);
+      Array.from(el.childNodes).forEach((child) => visit(child, nextStyle));
+    };
+    Array.from(container.childNodes).forEach((child) => visit(child, baseStyle));
+    return lines;
+  };
+
+  const emitContainer = (
+    kind: ParsedBlock['kind'],
+    el: Element,
+    baseStyle: InlineStyle,
+    extra?: Omit<Partial<ParsedBlock>, 'runs' | 'text' | 'kind'>
+  ) => {
+    const lines = collectInlineLines(el, applyElementStyle(el, baseStyle));
+    const align = extra?.align ?? getElementAlign(el);
+    lines.forEach((lineRuns) => pushRuns(kind, lineRuns, { ...extra, align }));
+  };
+
+  const BLOCK_TAGS = new Set(['div', 'p', 'ul', 'ol', 'h1', 'h2', 'h3', 'blockquote', 'hr']);
+
+  const walk = (node: Node, inherited: InlineStyle = DEFAULT_INLINE_STYLE) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      pushText('p', node.nodeValue || '');
+      const txt = normalizeKeepEmoji(node.nodeValue || '');
+      if (txt.trim()) pushRuns('p', [{ text: txt, style: inherited }]);
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node as Element;
     const tag = el.tagName.toLowerCase();
+    if (tag === 'script' || tag === 'style') return;
 
     if (tag === 'hr') {
-      blocks.push({ kind: 'hr', text: '' });
+      blocks.push({ kind: 'hr', text: '', runs: [] });
       return;
     }
     if (tag === 'h1') {
-      pushText('h1', el.textContent || '');
+      emitContainer('h1', el, { ...inherited, bold: true });
       return;
     }
     if (tag === 'h2' || tag === 'h3') {
-      pushText('h2', el.textContent || '');
+      emitContainer('h2', el, { ...inherited, bold: true });
       return;
     }
     if (tag === 'blockquote') {
-      pushText('quote', el.textContent || '');
+      emitContainer('quote', el, { ...inherited, italic: true });
       return;
     }
     if (tag === 'ul') {
-      el.querySelectorAll(':scope > li').forEach((li) => pushText('bullet', li.textContent || ''));
+      el.querySelectorAll(':scope > li').forEach((li) => emitContainer('bullet', li, inherited));
       return;
     }
     if (tag === 'ol') {
-      el.querySelectorAll(':scope > li').forEach((li, idx) => pushText('numbered', li.textContent || '', { index: idx + 1 }));
+      el.querySelectorAll(':scope > li').forEach((li, idx) =>
+        emitContainer('numbered', li, inherited, { index: idx + 1 })
+      );
       return;
     }
     if (tag === 'div' && el.classList.contains('vj-check-line')) {
       const cb = el.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
       const checked = Boolean(cb?.hasAttribute('checked') || cb?.checked);
-      pushText('check', el.textContent || '', { checked });
+      emitContainer('check', el, inherited, { checked });
       return;
     }
     if (tag === 'br') return;
+    const nextStyle = applyElementStyle(el, inherited);
     if (tag === 'div' || tag === 'p') {
-      const hasBlockChild = Array.from(el.children).some((ch) =>
-        ['div', 'p', 'ul', 'ol', 'h1', 'h2', 'h3', 'blockquote', 'hr'].includes(ch.tagName.toLowerCase())
-      );
+      const hasBlockChild = Array.from(el.children).some((ch) => BLOCK_TAGS.has(ch.tagName.toLowerCase()));
       if (hasBlockChild) {
-        Array.from(el.childNodes).forEach(walk);
+        // Group consecutive inline children into a paragraph before recursing into nested blocks
+        let pending: Node[] = [];
+        const flushPending = () => {
+          if (pending.length === 0) return;
+          const wrap = doc.createElement('span');
+          pending.forEach((n) => wrap.appendChild(n.cloneNode(true)));
+          const lines = collectInlineLines(wrap, nextStyle);
+          const align = getElementAlign(el);
+          lines.forEach((lr) => pushRuns('p', lr, { align }));
+          pending = [];
+        };
+        Array.from(el.childNodes).forEach((ch) => {
+          const isBlock = ch.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has((ch as Element).tagName.toLowerCase());
+          if (isBlock) {
+            flushPending();
+            walk(ch, nextStyle);
+          } else {
+            pending.push(ch);
+          }
+        });
+        flushPending();
       } else {
-        pushText('p', el.textContent || '');
+        emitContainer('p', el, inherited);
       }
       return;
     }
-    pushText('p', el.textContent || '');
+    // Inline element directly inside body (e.g. <b>hello</b> <i>world</i>)
+    const lines = collectInlineLines(el, nextStyle);
+    lines.forEach((lr) => pushRuns('p', lr));
   };
 
-  Array.from(doc.body.childNodes).forEach(walk);
+  // Group top-level inline sibling runs so "<b>Hi</b> <i>there</i>" stays on ONE line
+  let topInline: Node[] = [];
+  const flushTopInline = () => {
+    if (topInline.length === 0) return;
+    const wrap = doc.createElement('span');
+    topInline.forEach((n) => wrap.appendChild(n.cloneNode(true)));
+    const lines = collectInlineLines(wrap, DEFAULT_INLINE_STYLE);
+    lines.forEach((lr) => pushRuns('p', lr));
+    topInline = [];
+  };
+  Array.from(doc.body.childNodes).forEach((node) => {
+    const isBlock =
+      node.nodeType === Node.ELEMENT_NODE &&
+      (BLOCK_TAGS.has((node as Element).tagName.toLowerCase()) ||
+        (node as Element).classList.contains('vj-check-line'));
+    if (isBlock) {
+      flushTopInline();
+      walk(node, DEFAULT_INLINE_STYLE);
+    } else {
+      topInline.push(node);
+    }
+  });
+  flushTopInline();
   return blocks;
+}
+
+interface InlinePiece {
+  kind: 'text' | 'emoji';
+  value: string;
+  style: InlineStyle;
+}
+
+function splitRunsToPieces(runs: TextRun[]): InlinePiece[] {
+  const pieces: InlinePiece[] = [];
+  for (const run of runs) {
+    const graphemes = segmentGraphemes(run.text);
+    let buf = '';
+    const flushBuf = () => {
+      if (!buf) return;
+      const cleaned = cleanLatinSegment(buf);
+      if (cleaned) pieces.push({ kind: 'text', value: cleaned, style: run.style });
+      buf = '';
+    };
+    for (const g of graphemes) {
+      if (isEmojiGrapheme(g)) {
+        flushBuf();
+        pieces.push({ kind: 'emoji', value: g, style: run.style });
+      } else {
+        buf += g;
+      }
+    }
+    flushBuf();
+  }
+  return pieces;
+}
+
+// Groups adjacent non-whitespace pieces into indivisible word tokens so styled letters within one word never split mid-word
+function groupPiecesIntoAtoms(pieces: InlinePiece[]): InlinePiece[][] {
+  const atoms: InlinePiece[][] = [];
+  let cur: InlinePiece[] = [];
+  const flush = () => {
+    if (cur.length > 0) {
+      atoms.push(cur);
+      cur = [];
+    }
+  };
+  for (const p of pieces) {
+    if (p.kind === 'emoji') {
+      cur.push(p);
+      continue;
+    }
+    const parts = p.value.split(/( +)/);
+    for (const part of parts) {
+      if (!part) continue;
+      if (/^ +$/.test(part)) {
+        flush();
+        atoms.push([{ kind: 'text', value: part, style: p.style }]);
+      } else {
+        cur.push({ kind: 'text', value: part, style: p.style });
+      }
+    }
+  }
+  flush();
+  return atoms;
+}
+
+function fontStyleFromInline(style: InlineStyle): 'normal' | 'bold' | 'italic' | 'bolditalic' {
+  if (style.bold && style.italic) return 'bolditalic';
+  if (style.bold) return 'bold';
+  if (style.italic) return 'italic';
+  return 'normal';
+}
+
+interface EmojiSprite {
+  dataUrl: string;
+  alias: string;
+}
+
+function createEmojiSpriteCache() {
+  const cache = new Map<string, EmojiSprite | null>();
+  let seq = 0;
+
+  return (emoji: string): EmojiSprite | null => {
+    if (cache.has(emoji)) return cache.get(emoji) ?? null;
+    if (typeof document === 'undefined') {
+      cache.set(emoji, null);
+      return null;
+    }
+    try {
+      const size = 96;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        cache.set(emoji, null);
+        return null;
+      }
+      ctx.clearRect(0, 0, size, size);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '72px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif';
+      ctx.fillText(emoji, size / 2, size / 2 + 4);
+      const dataUrl = canvas.toDataURL('image/png');
+      const sprite: EmojiSprite = { dataUrl, alias: `vj_em_${++seq}` };
+      cache.set(emoji, sprite);
+      return sprite;
+    } catch {
+      cache.set(emoji, null);
+      return null;
+    }
+  };
 }
 
 function formatFullDate(iso: string): string {
@@ -896,7 +1299,7 @@ export function getExportablePages(entries: Entry[], favoritesOnly = false): {
 export async function generateDiaryPdf(
   entries: Entry[],
   options: DiaryPdfOptions
-): Promise<{ filename: string; pageCount: number; nonLatinWarning: boolean }> {
+): Promise<{ filename: string; pageCount: number; nonLatinWarning: boolean; savedPath?: string }> {
   const { jsPDF } = await import('jspdf');
   const theme = DIARY_PDF_THEMES.find((t) => t.id === options.themeId) || DIARY_PDF_THEMES[0];
   const { included } = getExportablePages(entries, options.favoritesOnly);
@@ -1507,11 +1910,138 @@ export async function generateDiaryPdf(
     });
   }
 
-  // DIARY CONTENT PAGES
+  // DIARY CONTENT PAGES (with full bold / italic / underline / strikethrough / color / inline color emojis)
   const baseBodySize = fm.baseBodySize;
   const lineH = baseBodySize * 0.52;
+  const getEmojiSprite = createEmojiSpriteCache();
   let y = marginTop + 4;
   let pageHasStarted = false;
+
+  const measurePieceWidth = (piece: InlinePiece, fontSizePt: number): number => {
+    const fontMm = fontSizePt * 0.352778;
+    if (piece.kind === 'emoji') return fontMm * 1.1;
+    doc.setFont(theme.fontFamily, fontStyleFromInline(piece.style));
+    doc.setFontSize(fontSizePt);
+    return doc.getTextWidth(piece.value);
+  };
+
+  const wrapRichLines = (
+    runs: TextRun[],
+    maxWidth: number,
+    fontSizePt: number
+  ): InlinePiece[][] => {
+    const pieces = splitRunsToPieces(runs);
+    const atoms = groupPiecesIntoAtoms(pieces);
+    const lines: InlinePiece[][] = [];
+    let current: InlinePiece[] = [];
+    let curW = 0;
+
+    const pushLine = () => {
+      // Trim trailing whitespace on wrapped line
+      while (current.length > 0 && current[current.length - 1].kind === 'text' && /^ +$/.test(current[current.length - 1].value)) {
+        current.pop();
+      }
+      lines.push(current);
+      current = [];
+      curW = 0;
+    };
+
+    for (const atom of atoms) {
+      const isSpace = atom.length === 1 && atom[0].kind === 'text' && /^ +$/.test(atom[0].value);
+      if (isSpace && current.length === 0) continue; // skip leading space after wrap
+      const atomW = atom.reduce((sum, p) => sum + measurePieceWidth(p, fontSizePt), 0);
+
+      if (curW > 0 && curW + atomW > maxWidth && !isSpace) {
+        pushLine();
+      }
+      // If a single word is wider than maxWidth, break across characters gracefully
+      if (atomW > maxWidth && !isSpace) {
+        for (const piece of atom) {
+          if (piece.kind === 'emoji') {
+            const ew = measurePieceWidth(piece, fontSizePt);
+            if (curW > 0 && curW + ew > maxWidth) pushLine();
+            current.push(piece);
+            curW += ew;
+          } else {
+            for (const ch of piece.value) {
+              const cp: InlinePiece = { kind: 'text', value: ch, style: piece.style };
+              const cw = measurePieceWidth(cp, fontSizePt);
+              if (curW > 0 && curW + cw > maxWidth) pushLine();
+              current.push(cp);
+              curW += cw;
+            }
+          }
+        }
+        continue;
+      }
+      current.push(...atom);
+      curW += atomW;
+    }
+    if (current.length > 0) pushLine();
+    return lines.length > 0 ? lines : [];
+  };
+
+  const drawRichLine = (
+    line: InlinePiece[],
+    x: number,
+    baselineY: number,
+    fontSizePt: number,
+    defaultColorHex: string,
+    maxWidth?: number,
+    align: ParsedBlock['align'] = 'left'
+  ) => {
+    const fontMm = fontSizePt * 0.352778;
+    const emojiMm = fontMm * 1.06;
+    const totalW = line.reduce((sum, p) => sum + measurePieceWidth(p, fontSizePt), 0);
+    let cursorX = x;
+    if (maxWidth && align === 'center') cursorX = x + Math.max(0, (maxWidth - totalW) / 2);
+    else if (maxWidth && align === 'right') cursorX = x + Math.max(0, maxWidth - totalW);
+
+    for (const piece of line) {
+      const colHex = piece.style.color || defaultColorHex;
+      const w = measurePieceWidth(piece, fontSizePt);
+      if (piece.kind === 'emoji') {
+        const sprite = getEmojiSprite(piece.value);
+        if (sprite) {
+          try {
+            doc.addImage(
+              sprite.dataUrl,
+              'PNG',
+              cursorX,
+              baselineY - fontMm * 0.8,
+              emojiMm,
+              emojiMm,
+              sprite.alias,
+              'FAST'
+            );
+          } catch {
+            // Skip silently if image embed fails on unusual emoji
+          }
+        }
+      } else {
+        doc.setFont(theme.fontFamily, fontStyleFromInline(piece.style));
+        doc.setFontSize(fontSizePt);
+        doc.setTextColor(...hexToRgb(colHex));
+        doc.text(piece.value, cursorX, baselineY);
+      }
+
+      // Draw crisp underline & strikethrough ("cutword") directly under/across styled runs
+      if (piece.style.underline) {
+        doc.setDrawColor(...hexToRgb(colHex));
+        doc.setLineWidth(Math.max(0.16, fontMm * 0.062));
+        const uY = baselineY + Math.max(0.28, fontMm * 0.14);
+        doc.line(cursorX, uY, cursorX + w, uY);
+      }
+      if (piece.style.strike) {
+        doc.setDrawColor(...hexToRgb(colHex));
+        doc.setLineWidth(Math.max(0.18, fontMm * 0.07));
+        const sY = baselineY - fontMm * 0.27;
+        doc.line(cursorX, sY, cursorX + w, sY);
+      }
+
+      cursorX += w;
+    }
+  };
 
   const ensureSpace = (needed: number, headerLabel: string) => {
     if (!pageHasStarted || y + needed > H - marginBottom) {
@@ -1559,45 +2089,54 @@ export async function generateDiaryPdf(
       }
       y += 5.5;
 
-      // Entry Title
-      const titleText = cleanPdfText(entry.title || 'Untitled page');
-      doc.setFont(theme.fontFamily, 'bold');
-      doc.setFontSize(fm.entryTitleSize);
-      doc.setTextColor(...hexToRgb(theme.pageText));
-      const tLines = doc.splitTextToSize(titleText, contentW);
-      ensureSpace(tLines.length * (options.pageFormat === 'a6' ? 5.2 : 6.5), headerLabel);
-      doc.text(tLines, marginX, y);
-      y += tLines.length * (options.pageFormat === 'a6' ? 5.0 : options.pageFormat === 'a5' ? 6 : 7) + 1;
+      // Entry Title (preserves emojis in titles!)
+      const titleRaw = normalizeKeepEmoji(entry.title || 'Untitled page').trim() || 'Untitled page';
+      const titleRuns: TextRun[] = [{ text: titleRaw, style: { ...DEFAULT_INLINE_STYLE, bold: true } }];
+      const titleLines = wrapRichLines(titleRuns, contentW, fm.entryTitleSize);
+      const titleStep = options.pageFormat === 'a6' ? 5.0 : options.pageFormat === 'a5' ? 6 : 7;
+      ensureSpace(Math.max(1, titleLines.length) * (options.pageFormat === 'a6' ? 5.2 : 6.5), headerLabel);
+      for (const tl of titleLines) {
+        drawRichLine(tl, marginX, y, fm.entryTitleSize, theme.pageText);
+        y += titleStep;
+      }
+      y += 2.6;
 
-      // Mood, Weather & Tag pills
-      const pills: string[] = [];
+      // Mood, Weather & Tag pills (with vector mood face & inline emojis in weather/tags!)
+      const pillItems: Array<{ label: string; mood?: number }> = [];
       if (options.includeMoodAndWeather && entry.mood && MOOD_META[entry.mood]) {
-        pills.push(`Mood: ${MOOD_META[entry.mood].label}`);
+        pillItems.push({ label: MOOD_META[entry.mood].label, mood: Math.round(entry.mood) });
       }
       if (options.includeMoodAndWeather && entry.weather) {
-        const wText = cleanPdfText(`${entry.weather.tempC}C ${entry.weather.label}${entry.weather.city ? ` - ${entry.weather.city}` : ''}`);
-        if (wText) pills.push(wText);
+        const wRaw = normalizeKeepEmoji(
+          `${entry.weather.icon || ''} ${entry.weather.tempC}C ${entry.weather.label}${entry.weather.city ? ` - ${entry.weather.city}` : ''}`
+        ).trim();
+        if (wRaw) pillItems.push({ label: wRaw });
       }
       if (options.includeTags && entry.tags?.length) {
         for (const tg of entry.tags.slice(0, 5)) {
-          const cleanTag = cleanPdfText(tg.name);
-          if (cleanTag) pills.push(`#${cleanTag}`);
+          const tRaw = normalizeKeepEmoji(tg.name).trim();
+          if (tRaw) pillItems.push({ label: `#${tRaw}` });
         }
       }
-      if (pills.length > 0) {
+      if (pillItems.length > 0) {
         let px = marginX;
-        doc.setFont(theme.fontFamily, 'normal');
-        doc.setFontSize(7.5);
-        for (const p of pills) {
-          const pw = doc.getTextWidth(p) + 5.5;
+        const pPt = options.pageFormat === 'a6' ? 6.6 : 7.5;
+        const pH = options.pageFormat === 'a6' ? 4.3 : 4.8;
+        for (const p of pillItems) {
+          const pPieces = splitRunsToPieces([{ text: p.label, style: { ...DEFAULT_INLINE_STYLE } }]);
+          const textW = pPieces.reduce((sum, pc) => sum + measurePieceWidth(pc, pPt), 0);
+          const moodExtra = p.mood ? 4.0 : 0;
+          const pw = textW + moodExtra + 5.5;
           if (px + pw > W - marginX) {
             px = marginX;
-            y += 6.2;
+            y += pH + 1.4;
           }
           doc.setFillColor(...hexToRgb(theme.chipBg));
-          doc.roundedRect(px, y - 3.3, pw, 4.8, 1.5, 1.5, 'F');
-          doc.setTextColor(...hexToRgb(theme.chipText));
-          doc.text(p, px + 2.75, y);
+          doc.roundedRect(px, y - pH * 0.7, pw, pH, 1.5, 1.5, 'F');
+          if (p.mood && MOOD_META[p.mood]) {
+            drawVectorMoodFace(doc, px + 3.6, y - pH * 0.2, 1.35, p.mood);
+          }
+          drawRichLine(pPieces, px + 2.75 + moodExtra, y, pPt, theme.chipText);
           px += pw + 2.2;
         }
         y += 6.5;
@@ -1609,7 +2148,7 @@ export async function generateDiaryPdf(
       doc.line(marginX, y - 1.5, marginX + 20, y - 1.5);
       y += 4;
 
-      // Body blocks
+      // Body blocks (rich inline styles: bold, italic, underline, strikethrough, color & color emojis)
       const blocks = parseEntryToBlocks(entry);
       if (blocks.length === 0) {
         doc.setFont(theme.fontFamily, 'italic');
@@ -1628,35 +2167,34 @@ export async function generateDiaryPdf(
             continue;
           }
           if (b.kind === 'h1' || b.kind === 'h2') {
-            doc.setFont(theme.fontFamily, 'bold');
-            doc.setFontSize(b.kind === 'h1' ? baseBodySize + 3 : baseBodySize + 1.5);
-            doc.setTextColor(...hexToRgb(theme.pageText));
-            const wrapped = doc.splitTextToSize(b.text, contentW);
-            ensureSpace(wrapped.length * (lineH + 1) + 2, headerLabel);
-            doc.text(wrapped, marginX, y);
-            y += wrapped.length * (lineH + 0.8) + 2.2;
+            const hPt = b.kind === 'h1' ? baseBodySize + 3 : baseBodySize + 1.5;
+            const hStep = lineH + (b.kind === 'h1' ? 1.4 : 0.8);
+            const wrapped = wrapRichLines(b.runs, contentW, hPt);
+            ensureSpace(Math.max(1, wrapped.length) * hStep + 2, headerLabel);
+            for (const wl of wrapped) {
+              drawRichLine(wl, marginX, y, hPt, theme.pageText, contentW, b.align);
+              y += hStep;
+            }
+            y += 2.2;
             continue;
           }
           if (b.kind === 'quote') {
-            doc.setFont(theme.fontFamily, 'italic');
-            doc.setFontSize(baseBodySize);
-            doc.setTextColor(...hexToRgb(theme.pageMuted));
-            const wrapped = doc.splitTextToSize(b.text, contentW - 8);
-            const qH = wrapped.length * lineH + 1;
+            const wrapped = wrapRichLines(b.runs, contentW - 8, baseBodySize);
+            const qH = Math.max(1, wrapped.length) * lineH + 1;
             ensureSpace(qH + 2, headerLabel);
             doc.setDrawColor(...hexToRgb(theme.pageAccent));
             doc.setLineWidth(0.7);
             doc.line(marginX + 2, y - 3, marginX + 2, y + qH - 4.5);
-            doc.text(wrapped, marginX + 6, y);
-            y += qH + 2.5;
+            for (const wl of wrapped) {
+              drawRichLine(wl, marginX + 6, y, baseBodySize, theme.pageMuted, contentW - 8, b.align);
+              y += lineH;
+            }
+            y += 2.8;
             continue;
           }
           if (b.kind === 'check') {
-            doc.setFont(theme.fontFamily, 'normal');
-            doc.setFontSize(baseBodySize);
-            doc.setTextColor(...hexToRgb(theme.pageText));
-            const wrapped = doc.splitTextToSize(b.text, contentW - 7);
-            ensureSpace(wrapped.length * lineH + 1, headerLabel);
+            const wrapped = wrapRichLines(b.runs, contentW - 7, baseBodySize);
+            ensureSpace(Math.max(1, wrapped.length) * lineH + 1, headerLabel);
             doc.setDrawColor(...hexToRgb(theme.pageAccent));
             doc.setLineWidth(0.35);
             doc.rect(marginX, y - 3, 3.2, 3.2, 'S');
@@ -1664,31 +2202,38 @@ export async function generateDiaryPdf(
               doc.line(marginX + 0.6, y - 1.3, marginX + 1.4, y - 0.4);
               doc.line(marginX + 1.4, y - 0.4, marginX + 2.7, y - 2.3);
             }
-            doc.text(wrapped, marginX + 5.5, y);
-            y += wrapped.length * lineH + 1.8;
+            for (const wl of wrapped) {
+              drawRichLine(wl, marginX + 5.5, y, baseBodySize, theme.pageText);
+              y += lineH;
+            }
+            y += 1.8;
             continue;
           }
           if (b.kind === 'bullet' || b.kind === 'numbered') {
-            const prefix = b.kind === 'bullet' ? '-' : `${b.index || 1}.`;
-            doc.setFont(theme.fontFamily, 'normal');
-            doc.setFontSize(baseBodySize);
-            doc.setTextColor(...hexToRgb(theme.pageText));
-            const wrapped = doc.splitTextToSize(b.text, contentW - 7);
-            ensureSpace(wrapped.length * lineH + 1, headerLabel);
-            doc.text(prefix, marginX + 1, y);
-            doc.text(wrapped, marginX + 6, y);
-            y += wrapped.length * lineH + 1.4;
+            const wrapped = wrapRichLines(b.runs, contentW - 7, baseBodySize);
+            ensureSpace(Math.max(1, wrapped.length) * lineH + 1, headerLabel);
+            if (b.kind === 'bullet') {
+              doc.setFillColor(...hexToRgb(theme.pageAccent));
+              doc.circle(marginX + 2.2, y - baseBodySize * 0.11, 0.72, 'F');
+            } else {
+              doc.setFont(theme.fontFamily, 'normal');
+              doc.setFontSize(baseBodySize);
+              doc.setTextColor(...hexToRgb(theme.pageText));
+              doc.text(`${b.index || 1}.`, marginX + 1, y);
+            }
+            for (const wl of wrapped) {
+              drawRichLine(wl, marginX + 6, y, baseBodySize, theme.pageText);
+              y += lineH;
+            }
+            y += 1.4;
             continue;
           }
 
           // Paragraph
-          doc.setFont(theme.fontFamily, 'normal');
-          doc.setFontSize(baseBodySize);
-          doc.setTextColor(...hexToRgb(theme.pageText));
-          const wrapped = doc.splitTextToSize(b.text, contentW);
+          const wrapped = wrapRichLines(b.runs, contentW, baseBodySize);
           for (const line of wrapped) {
             ensureSpace(lineH + 1, headerLabel);
-            doc.text(line, marginX, y);
+            drawRichLine(line, marginX, y, baseBodySize, theme.pageText, contentW, b.align);
             y += lineH;
           }
           y += 2.2;
@@ -1726,12 +2271,18 @@ export async function generateDiaryPdf(
 
   const safeSlug = titleClean.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'velvet-journal';
   const filename = `${safeSlug}-${theme.id}-${new Date().toISOString().slice(0, 10)}.pdf`;
+  if (isCapacitorAndroidPdf()) {
+    const dataUri = doc.output('datauristring');
+    const base64 = dataUri.includes(',') ? dataUri.split(',')[1] : dataUri;
+    const saved = await NativePdfExport.savePdf({ filename, base64, openAfterSave: true });
+    return { filename: saved.filename || filename, pageCount: totalPages, nonLatinWarning, savedPath: saved.savedPath };
+  }
   doc.save(filename);
   return { filename, pageCount: totalPages, nonLatinWarning };
 }
 
 // Opens a themed print-ready HTML edition for full Unicode / emoji fidelity via system Print -> Save as PDF
-export function openPrintableDiaryEdition(entries: Entry[], options: DiaryPdfOptions): void {
+export async function openPrintableDiaryEdition(entries: Entry[], options: DiaryPdfOptions): Promise<void> {
   const theme = DIARY_PDF_THEMES.find((t) => t.id === options.themeId) || DIARY_PDF_THEMES[0];
   const { included } = getExportablePages(entries, options.favoritesOnly);
   const ordered = [...included].sort((a, b) =>
@@ -1754,7 +2305,9 @@ export function openPrintableDiaryEdition(entries: Entry[], options: DiaryPdfOpt
         .filter(Boolean)
         .map((p) => `<span class="pill">${esc(p)}</span>`)
         .join('');
-      const bodyText = esc(e.body || '').replace(/\n/g, '<br>');
+      const bodyText = e.bodyHtml && e.bodyHtml.trim()
+        ? sanitizeEntryHtml(e.bodyHtml)
+        : esc(e.body || '').replace(/\n/g, '<br>');
       return `
         <section class="sheet entry ${options.layoutMode === 'per-entry' ? 'break-before' : ''}">
           <div class="meta">${esc(formatFullDate(e.entryDate))} • ${esc(formatTimeShort(e.entryDate))}${e.isFavorite ? ' ★' : ''}</div>
@@ -1905,11 +2458,7 @@ export function openPrintableDiaryEdition(entries: Entry[], options: DiaryPdfOpt
 
   const isA6Print = options.pageFormat === 'a6';
   const isA5Print = options.pageFormat === 'a5';
-  const win = window.open('', '_blank', 'width=860,height=720');
-  if (!win) {
-    throw new Error('Popup blocked — allow popups to open the printable diary edition.');
-  }
-  win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(options.title || 'Velvet Journal')}</title>
+  const fullHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(options.title || 'Velvet Journal')}</title>
     <style>
       @page { size: ${options.pageFormat.toUpperCase()} portrait; margin: 0; }
       * { box-sizing: border-box; }
@@ -1958,7 +2507,28 @@ export function openPrintableDiaryEdition(entries: Entry[], options: DiaryPdfOpt
       .pill { background: ${theme.chipBg}; color: ${theme.chipText}; padding: 3px 9px; border-radius: 99px; font-size: ${isA6Print ? '8px' : '11px'}; }
       .accent-bar { width: 48px; height: 2px; background: ${theme.pageAccent}; margin: 10px 0 16px; }
       .body { font-size: 13px; line-height: 1.7; white-space: normal; }
-    </style></head><body>${coverHtml}${overviewHtml}${pagesHtml}</body></html>`);
+      .body h1 { font-size: 19px; margin: 12px 0 6px; }
+      .body h2, .body h3 { font-size: 15.5px; margin: 10px 0 4px; }
+      .body blockquote { border-left: 3px solid ${theme.pageAccent}; margin: 8px 0; padding: 2px 0 2px 12px; font-style: italic; color: ${theme.pageMuted}; }
+      .body ul, .body ol { padding-left: 20px; margin: 6px 0; }
+      .body hr { border: none; border-top: 1px solid ${theme.pageBorder}; margin: 12px 0; }
+      .body s, .body strike { text-decoration: line-through; }
+      .body u { text-decoration: underline; }
+      .body a { color: ${theme.pageAccent}; text-decoration: underline; }
+      .body .vj-check-line { display: flex; align-items: flex-start; gap: 7px; margin: 3px 0; }
+      .body .vj-check-line input[type="checkbox"] { margin-top: 4px; accent-color: ${theme.pageAccent}; }
+    </style></head><body>${coverHtml}${overviewHtml}${pagesHtml}</body></html>`;
+
+  if (isCapacitorAndroidPdf()) {
+    await NativePdfExport.printHtml({ title: options.title || 'Velvet Journal', html: fullHtml });
+    return;
+  }
+
+  const win = window.open('', '_blank', 'width=860,height=720');
+  if (!win) {
+    throw new Error('Popup blocked — allow popups to open the printable diary edition.');
+  }
+  win.document.write(fullHtml);
   win.document.close();
   win.focus();
   window.setTimeout(() => win.print(), 250);

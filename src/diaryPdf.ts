@@ -1,13 +1,27 @@
 import { MOOD_META } from './constants';
 import type { Entry } from './types';
 
+export type DiaryPdfThemeCategory = 'royal' | 'pastel' | 'modern' | 'classic';
+
 export type DiaryPdfThemeId =
   | 'velvet'
   | 'heirloom'
   | 'botanical'
   | 'forest'
   | 'ocean'
-  | 'editorial';
+  | 'editorial'
+  | 'imperial-scroll'
+  | 'maharaja-palace'
+  | 'medieval-manuscript'
+  | 'egyptian-papyrus'
+  | 'coquette-blush'
+  | 'sakura-pearl'
+  | 'lavender-dream'
+  | 'peach-honey'
+  | 'obsidian-neo'
+  | 'nordic-sage'
+  | 'cobalt-studio'
+  | 'starry-night';
 
 export type DiaryPaperPattern = 'default' | 'lined' | 'dots' | 'blank';
 export type DiaryPageFormat = 'a5' | 'a4';
@@ -15,11 +29,26 @@ export type DiaryLayoutMode = 'per-entry' | 'compact';
 
 export interface DiaryPdfTheme {
   id: DiaryPdfThemeId;
+  category: DiaryPdfThemeCategory;
   name: string;
   tagline: string;
+  coverLabel?: string;
   fontFamily: 'times' | 'helvetica' | 'courier';
   defaultPaper: 'lined' | 'dots' | 'blank';
-  emblem: 'diamond' | 'sprig' | 'petal' | 'compass' | 'wave' | 'minimal';
+  emblem:
+    | 'diamond'
+    | 'sprig'
+    | 'petal'
+    | 'compass'
+    | 'wave'
+    | 'minimal'
+    | 'crown'
+    | 'arch'
+    | 'papyrus'
+    | 'bow'
+    | 'blossom'
+    | 'moon'
+    | 'grid';
   coverBg: string;
   coverText: string;
   coverSub: string;
@@ -35,9 +64,278 @@ export interface DiaryPdfTheme {
   chipText: string;
 }
 
+export const DIARY_PDF_CATEGORIES: Array<{ id: 'all' | DiaryPdfThemeCategory; label: string }> = [
+  { id: 'all', label: 'All themes' },
+  { id: 'royal', label: 'Ancient & Royal' },
+  { id: 'pastel', label: 'Pastel & Aesthetic' },
+  { id: 'modern', label: 'Modern' },
+  { id: 'classic', label: 'Classic & Nature' },
+];
+
 export const DIARY_PDF_THEMES: DiaryPdfTheme[] = [
+  // --- Ancient & Royal (Period of the King) ---
+  {
+    id: 'imperial-scroll',
+    category: 'royal',
+    name: "King's Royal Scroll",
+    tagline: 'Mahogany leather, crown & parchment',
+    coverLabel: 'ROYAL CHRONICLE',
+    fontFamily: 'times',
+    defaultPaper: 'lined',
+    emblem: 'crown',
+    coverBg: '#361f13',
+    coverText: '#f5e4be',
+    coverSub: '#d8b779',
+    coverBorder: '#d9b15f',
+    coverAccent: '#e7c676',
+    pageBg: '#f6ebd4',
+    pageText: '#332214',
+    pageMuted: '#7a5d42',
+    pageAccent: '#8e2424',
+    pageLine: '#e2d0ad',
+    pageBorder: '#c9ad7c',
+    chipBg: '#ead8b8',
+    chipText: '#6f1d1d',
+  },
+  {
+    id: 'maharaja-palace',
+    category: 'royal',
+    name: 'Maharaja Gold',
+    tagline: 'Imperial crimson velvet & palace gold',
+    coverLabel: 'PALACE ARCHIVE',
+    fontFamily: 'times',
+    defaultPaper: 'lined',
+    emblem: 'arch',
+    coverBg: '#4a1220',
+    coverText: '#fae8c1',
+    coverSub: '#e2bd70',
+    coverBorder: '#dfb452',
+    coverAccent: '#f0ca6f',
+    pageBg: '#fdf6e7',
+    pageText: '#351b1b',
+    pageMuted: '#7d5650',
+    pageAccent: '#8a1c30',
+    pageLine: '#e9d7b9',
+    pageBorder: '#d2b27a',
+    chipBg: '#f4e2c5',
+    chipText: '#7a1628',
+  },
+  {
+    id: 'medieval-manuscript',
+    category: 'royal',
+    name: 'Illuminated Tome',
+    tagline: 'Aged vellum, gold & royal sapphire',
+    coverLabel: 'CODEX EDITION',
+    fontFamily: 'times',
+    defaultPaper: 'lined',
+    emblem: 'diamond',
+    coverBg: '#25211a',
+    coverText: '#f0e2c3',
+    coverSub: '#c9b385',
+    coverBorder: '#c59d4b',
+    coverAccent: '#4870b5',
+    pageBg: '#f4ecdb',
+    pageText: '#2c251c',
+    pageMuted: '#6f614d',
+    pageAccent: '#284980',
+    pageLine: '#dfd2b8',
+    pageBorder: '#c1ab82',
+    chipBg: '#e4decb',
+    chipText: '#223e6d',
+  },
+  {
+    id: 'egyptian-papyrus',
+    category: 'royal',
+    name: "Pharaoh's Papyrus",
+    tagline: 'Sun-baked sand & lapis lazuli',
+    coverLabel: 'ANCIENT EMPIRE',
+    fontFamily: 'times',
+    defaultPaper: 'lined',
+    emblem: 'papyrus',
+    coverBg: '#b89456',
+    coverText: '#142b4d',
+    coverSub: '#1e3c68',
+    coverBorder: '#1b3d6e',
+    coverAccent: '#1b3d6e',
+    pageBg: '#f7edd6',
+    pageText: '#2b2416',
+    pageMuted: '#716143',
+    pageAccent: '#1b4780',
+    pageLine: '#e3d2ae',
+    pageBorder: '#b89c67',
+    chipBg: '#e9dfc4',
+    chipText: '#163a6b',
+  },
+
+  // --- Aesthetic & Pastel (Soft, Dreamy, Girly Favorites) ---
+  {
+    id: 'coquette-blush',
+    category: 'pastel',
+    name: 'Coquette Ribbon',
+    tagline: 'Ballet blush, bow & champagne rose',
+    coverLabel: 'DEAR DIARY',
+    fontFamily: 'times',
+    defaultPaper: 'dots',
+    emblem: 'bow',
+    coverBg: '#f9e1e9',
+    coverText: '#5e2338',
+    coverSub: '#9a536c',
+    coverBorder: '#d188a1',
+    coverAccent: '#c46c8b',
+    pageBg: '#fff8fa',
+    pageText: '#43212f',
+    pageMuted: '#996d7e',
+    pageAccent: '#be5b7d',
+    pageLine: '#efd5df',
+    pageBorder: '#e6c1cf',
+    chipBg: '#fae8ef',
+    chipText: '#9c3e5f',
+  },
+  {
+    id: 'sakura-pearl',
+    category: 'pastel',
+    name: 'Sakura Blossom',
+    tagline: 'Cherry blossom silk & pearl mist',
+    coverLabel: 'BLOOM JOURNAL',
+    fontFamily: 'times',
+    defaultPaper: 'dots',
+    emblem: 'blossom',
+    coverBg: '#fae8ee',
+    coverText: '#4f2131',
+    coverSub: '#8e5166',
+    coverBorder: '#c57891',
+    coverAccent: '#d97e9a',
+    pageBg: '#fffcfd',
+    pageText: '#3b242e',
+    pageMuted: '#8f6977',
+    pageAccent: '#bd5778',
+    pageLine: '#eed7df',
+    pageBorder: '#e2c4ce',
+    chipBg: '#f8eaf0',
+    chipText: '#943c59',
+  },
+  {
+    id: 'lavender-dream',
+    category: 'pastel',
+    name: 'Lavender Dream',
+    tagline: 'Pastel lilac cloud & crescent moon',
+    coverLabel: 'DREAM LOG',
+    fontFamily: 'times',
+    defaultPaper: 'dots',
+    emblem: 'moon',
+    coverBg: '#e9dff8',
+    coverText: '#3b2461',
+    coverSub: '#6e529d',
+    coverBorder: '#9779c8',
+    coverAccent: '#825ec1',
+    pageBg: '#fcfaff',
+    pageText: '#2f2049',
+    pageMuted: '#786694',
+    pageAccent: '#734bb8',
+    pageLine: '#e4daf4',
+    pageBorder: '#d3c4ec',
+    chipBg: '#efe9fa',
+    chipText: '#5c3799',
+  },
+  {
+    id: 'peach-honey',
+    category: 'pastel',
+    name: 'Peach Blossom',
+    tagline: 'Warm coral cream & sunlit honey',
+    coverLabel: 'SWEET NOTES',
+    fontFamily: 'helvetica',
+    defaultPaper: 'lined',
+    emblem: 'blossom',
+    coverBg: '#fde7da',
+    coverText: '#662b1c',
+    coverSub: '#a1533b',
+    coverBorder: '#da8363',
+    coverAccent: '#df7853',
+    pageBg: '#fffaf6',
+    pageText: '#3c251d',
+    pageMuted: '#926d5f',
+    pageAccent: '#c85d38',
+    pageLine: '#f2dfd3',
+    pageBorder: '#e6c9b8',
+    chipBg: '#fbece3',
+    chipText: '#9c4324',
+  },
+
+  // --- Modern & Sleek ---
+  {
+    id: 'obsidian-neo',
+    category: 'modern',
+    name: 'Obsidian Modern',
+    tagline: 'Carbon matte cover & crisp silver',
+    coverLabel: 'JOURNAL VOLUME',
+    fontFamily: 'helvetica',
+    defaultPaper: 'blank',
+    emblem: 'grid',
+    coverBg: '#111318',
+    coverText: '#f8fafc',
+    coverSub: '#94a3b8',
+    coverBorder: '#64748b',
+    coverAccent: '#38bdf8',
+    pageBg: '#f8fafc',
+    pageText: '#0f172a',
+    pageMuted: '#64748b',
+    pageAccent: '#0284c7',
+    pageLine: '#e2e8f0',
+    pageBorder: '#cbd5e1',
+    chipBg: '#e2e8f0',
+    chipText: '#0f172a',
+  },
+  {
+    id: 'nordic-sage',
+    category: 'modern',
+    name: 'Nordic Minimal',
+    tagline: 'Eucalyptus stone & calm Scandinavian',
+    coverLabel: 'DAILY EDITION',
+    fontFamily: 'helvetica',
+    defaultPaper: 'dots',
+    emblem: 'wave',
+    coverBg: '#dbe4de',
+    coverText: '#22332c',
+    coverSub: '#4d675b',
+    coverBorder: '#5f7a6c',
+    coverAccent: '#486b5a',
+    pageBg: '#f9fbf9',
+    pageText: '#1e2c26',
+    pageMuted: '#63786e',
+    pageAccent: '#3a5d4c',
+    pageLine: '#d8e2db',
+    pageBorder: '#c4d2c9',
+    chipBg: '#e7efe9',
+    chipText: '#2d4d3e',
+  },
+  {
+    id: 'cobalt-studio',
+    category: 'modern',
+    name: 'Cobalt Studio',
+    tagline: 'Blueprint indigo & sharp geometry',
+    coverLabel: 'STUDIO LOG',
+    fontFamily: 'helvetica',
+    defaultPaper: 'dots',
+    emblem: 'grid',
+    coverBg: '#1b3466',
+    coverText: '#f1f5ff',
+    coverSub: '#b8ccfa',
+    coverBorder: '#9cb9f5',
+    coverAccent: '#60a5fa',
+    pageBg: '#f7f9fe',
+    pageText: '#152544',
+    pageMuted: '#5b6f96',
+    pageAccent: '#1d4ed8',
+    pageLine: '#d9e3f5',
+    pageBorder: '#c1d1ee',
+    chipBg: '#e4ecfc',
+    chipText: '#1e40af',
+  },
+
+  // --- Classic, Velvet & Nature ---
   {
     id: 'velvet',
+    category: 'classic',
     name: 'Midnight Velvet',
     tagline: 'Plum leather & gilded gold',
     fontFamily: 'times',
@@ -59,6 +357,7 @@ export const DIARY_PDF_THEMES: DiaryPdfTheme[] = [
   },
   {
     id: 'heirloom',
+    category: 'classic',
     name: 'Ivory Heirloom',
     tagline: 'Warm linen & fountain-pen serif',
     fontFamily: 'times',
@@ -80,6 +379,7 @@ export const DIARY_PDF_THEMES: DiaryPdfTheme[] = [
   },
   {
     id: 'botanical',
+    category: 'classic',
     name: 'Rose Botanical',
     tagline: 'Dusty blush & pressed florals',
     fontFamily: 'times',
@@ -101,6 +401,7 @@ export const DIARY_PDF_THEMES: DiaryPdfTheme[] = [
   },
   {
     id: 'forest',
+    category: 'classic',
     name: 'Forest Leather',
     tagline: 'Emerald pine & antique copper',
     fontFamily: 'helvetica',
@@ -122,6 +423,7 @@ export const DIARY_PDF_THEMES: DiaryPdfTheme[] = [
   },
   {
     id: 'ocean',
+    category: 'classic',
     name: 'Oceanic Linen',
     tagline: 'Slate navy & calm horizon',
     fontFamily: 'helvetica',
@@ -142,7 +444,31 @@ export const DIARY_PDF_THEMES: DiaryPdfTheme[] = [
     chipText: '#1e4e85',
   },
   {
+    id: 'starry-night',
+    category: 'classic',
+    name: 'Starry Midnight',
+    tagline: 'Deep indigo sky & pale starlight',
+    coverLabel: 'NIGHT JOURNAL',
+    fontFamily: 'times',
+    defaultPaper: 'dots',
+    emblem: 'moon',
+    coverBg: '#0d1530',
+    coverText: '#f5f2e6',
+    coverSub: '#c8c4a0',
+    coverBorder: '#e2c972',
+    coverAccent: '#f0da84',
+    pageBg: '#f8f9fd',
+    pageText: '#161f3d',
+    pageMuted: '#5d688a',
+    pageAccent: '#34498a',
+    pageLine: '#d8deee',
+    pageBorder: '#c2cce6',
+    chipBg: '#e6ebf8',
+    chipText: '#23356d',
+  },
+  {
     id: 'editorial',
+    category: 'modern',
     name: 'Minimalist Print',
     tagline: 'Modern gallery book edition',
     fontFamily: 'helvetica',
@@ -394,8 +720,23 @@ export async function generateDiaryPdf(
       }
     }
 
-    // Fine editorial frame for non-minimal themes
-    if (theme.id !== 'editorial') {
+    // Ornate double-border on royal inner pages; single hairline on others
+    if (theme.category === 'royal') {
+      doc.setDrawColor(...hexToRgb(theme.pageBorder));
+      doc.setLineWidth(0.5);
+      doc.rect(7.5, 7.5, W - 15, H - 15, 'S');
+      doc.setLineWidth(0.2);
+      doc.rect(9.8, 9.8, W - 19.6, H - 19.6, 'S');
+      doc.setFillColor(...hexToRgb(theme.pageAccent));
+      for (const [cx, cy] of [
+        [7.5, 7.5],
+        [W - 7.5, 7.5],
+        [7.5, H - 7.5],
+        [W - 7.5, H - 7.5],
+      ]) {
+        doc.circle(cx, cy, 0.9, 'F');
+      }
+    } else if (theme.id !== 'editorial') {
       doc.setDrawColor(...hexToRgb(theme.pageBorder));
       doc.setLineWidth(0.25);
       doc.rect(8, 8, W - 16, H - 16, 'S');
@@ -450,6 +791,73 @@ export async function generateDiaryPdf(
         doc.line(cx, cy + dy + 1.2, cx + 7, cy + dy - 1.6);
         doc.line(cx + 7, cy + dy - 1.6, cx + 14, cy + dy);
       }
+    } else if (theme.emblem === 'crown') {
+      // Regal 3-point king's crown with velvet band & jewels
+      doc.setLineWidth(0.55);
+      doc.line(cx - 11, cy + 6, cx - 12, cy - 5);
+      doc.line(cx - 12, cy - 5, cx - 5, cy + 1);
+      doc.line(cx - 5, cy + 1, cx, cy - 10);
+      doc.line(cx, cy - 10, cx + 5, cy + 1);
+      doc.line(cx + 5, cy + 1, cx + 12, cy - 5);
+      doc.line(cx + 12, cy - 5, cx + 11, cy + 6);
+      doc.line(cx - 11, cy + 6, cx + 11, cy + 6);
+      doc.rect(cx - 11, cy + 6, 22, 3.2, 'S');
+      doc.circle(cx - 12, cy - 6.3, 1.2, 'F');
+      doc.circle(cx, cy - 11.4, 1.5, 'F');
+      doc.circle(cx + 12, cy - 6.3, 1.2, 'F');
+      doc.circle(cx, cy + 7.6, 0.9, 'F');
+    } else if (theme.emblem === 'arch') {
+      // Royal palace arch with hanging star jewel
+      doc.setLineWidth(0.5);
+      doc.line(cx - 10, cy + 9, cx - 10, cy - 2);
+      doc.line(cx + 10, cy + 9, cx + 10, cy - 2);
+      doc.line(cx - 10, cy - 2, cx, cy - 11);
+      doc.line(cx + 10, cy - 2, cx, cy - 11);
+      doc.line(cx - 12, cy + 9, cx + 12, cy + 9);
+      doc.line(cx, cy - 11, cx, cy - 3);
+      doc.circle(cx, cy - 1, 2.2, 'S');
+      doc.circle(cx, cy - 1, 0.9, 'F');
+    } else if (theme.emblem === 'papyrus') {
+      // Ancient sun-disc over stepped pyramid & horizon
+      doc.setLineWidth(0.5);
+      doc.circle(cx, cy - 6, 3.8, 'F');
+      doc.line(cx - 13, cy + 7, cx + 13, cy + 7);
+      doc.line(cx - 9, cy + 7, cx, cy - 2);
+      doc.line(cx + 9, cy + 7, cx, cy - 2);
+      doc.line(cx - 4.5, cy + 2.5, cx + 4.5, cy + 2.5);
+    } else if (theme.emblem === 'bow') {
+      // Delicate coquette ribbon bow
+      doc.setLineWidth(0.5);
+      doc.ellipse(cx - 6.5, cy - 1.5, 5.5, 3.2, 'S');
+      doc.ellipse(cx + 6.5, cy - 1.5, 5.5, 3.2, 'S');
+      doc.circle(cx, cy - 1.5, 2, 'F');
+      doc.line(cx - 1, cy + 0.5, cx - 5.5, cy + 9);
+      doc.line(cx + 1, cy + 0.5, cx + 5.5, cy + 9);
+    } else if (theme.emblem === 'blossom') {
+      // 5-petal sakura / peach blossom
+      doc.setLineWidth(0.45);
+      for (let i = 0; i < 5; i++) {
+        const a = (i * 2 * Math.PI) / 5 - Math.PI / 2;
+        doc.circle(cx + Math.cos(a) * 5.2, cy + Math.sin(a) * 5.2, 3.3, 'S');
+      }
+      doc.circle(cx, cy, 1.8, 'F');
+    } else if (theme.emblem === 'moon') {
+      // Crescent moon & tiny stars
+      doc.setLineWidth(0.4);
+      doc.circle(cx - 1, cy, 7.5, 'F');
+      doc.setFillColor(...hexToRgb(theme.coverBg));
+      doc.circle(cx + 2.8, cy - 1.5, 6.4, 'F');
+      doc.setFillColor(...hexToRgb(theme.coverAccent));
+      doc.circle(cx + 8.5, cy - 6.5, 1.1, 'F');
+      doc.circle(cx + 10.5, cy + 1.5, 0.7, 'F');
+      doc.circle(cx - 10, cy - 7, 0.8, 'F');
+    } else if (theme.emblem === 'grid') {
+      // Sleek modern geometric grid mark
+      doc.setLineWidth(0.5);
+      doc.rect(cx - 8, cy - 8, 7, 7, 'S');
+      doc.rect(cx + 1, cy - 8, 7, 7, 'F');
+      doc.rect(cx - 8, cy + 1, 7, 7, 'S');
+      doc.rect(cx + 1, cy + 1, 7, 7, 'S');
     } else {
       doc.setLineWidth(0.7);
       doc.line(cx - 14, cy, cx + 14, cy);
@@ -504,7 +912,7 @@ export async function generateDiaryPdf(
     doc.setFont(theme.fontFamily, 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(...hexToRgb(theme.coverSub));
-    doc.text('PERSONAL DIARY EDITION', W / 2, H * 0.45, { align: 'center' });
+    doc.text(theme.coverLabel || 'PERSONAL DIARY EDITION', W / 2, H * 0.45, { align: 'center' });
 
     doc.setFont(theme.fontFamily, 'bold');
     doc.setFontSize(options.pageFormat === 'a5' ? 24 : 32);

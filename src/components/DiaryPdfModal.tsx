@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Check, Download, Eye, EyeOff, Lock, Printer, ShieldCheck, X } from 'lucide-react';
 import { api } from '../api';
 import {
+  DIARY_PDF_CATEGORIES,
   DIARY_PDF_THEMES,
   generateDiaryPdf,
   getExportablePages,
@@ -9,6 +10,7 @@ import {
   type DiaryLayoutMode,
   type DiaryPageFormat,
   type DiaryPaperPattern,
+  type DiaryPdfThemeCategory,
   type DiaryPdfThemeId,
 } from '../diaryPdf';
 import type { Entry } from '../types';
@@ -28,7 +30,8 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
   onClose,
   onNotify,
 }) => {
-  const [themeId, setThemeId] = useState<DiaryPdfThemeId>('velvet');
+  const [themeId, setThemeId] = useState<DiaryPdfThemeId>('imperial-scroll');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | DiaryPdfThemeCategory>('all');
   const [title, setTitle] = useState('My Velvet Journal');
   const [subtitle, setSubtitle] = useState(defaultAuthor ? `Written by ${defaultAuthor}` : '');
   const [paperPattern, setPaperPattern] = useState<DiaryPaperPattern>('default');
@@ -52,6 +55,14 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
   const selectedTheme = useMemo(
     () => DIARY_PDF_THEMES.find((t) => t.id === themeId) || DIARY_PDF_THEMES[0],
     [themeId]
+  );
+
+  const visibleThemes = useMemo(
+    () =>
+      categoryFilter === 'all'
+        ? DIARY_PDF_THEMES
+        : DIARY_PDF_THEMES.filter((t) => t.category === categoryFilter),
+    [categoryFilter]
   );
 
   const { included, excludedLocked } = useMemo(
@@ -203,9 +214,32 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
           </button>
         </div>
 
-        {/* 6 Visual Cover + Inner Page Theme Cards */}
+        {/* Theme Category Tabs */}
+        <div className="diary-theme-cats" role="tablist" aria-label="Diary theme categories">
+          {DIARY_PDF_CATEGORIES.map((cat) => {
+            const count =
+              cat.id === 'all'
+                ? DIARY_PDF_THEMES.length
+                : DIARY_PDF_THEMES.filter((t) => t.category === cat.id).length;
+            const active = categoryFilter === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`diary-cat-pill ${active ? 'active' : ''}`}
+                onClick={() => setCategoryFilter(cat.id)}
+              >
+                {cat.label} <span className="diary-cat-count">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Visual Cover + Inner Page Theme Cards */}
         <div className="diary-theme-grid" role="radiogroup" aria-label="Diary PDF themes">
-          {DIARY_PDF_THEMES.map((theme) => {
+          {visibleThemes.map((theme) => {
             const active = theme.id === themeId;
             return (
               <button
@@ -226,7 +260,29 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
                     }}
                   >
                     <div className="diary-mini-frame" style={{ borderColor: theme.coverBorder }}>
-                      <span className="diary-mini-crest" style={{ background: theme.coverAccent }} />
+                      <span
+                        className={`diary-mini-crest emblem-${theme.emblem}`}
+                        style={{ background: theme.coverAccent, color: theme.coverAccent }}
+                        aria-hidden="true"
+                      >
+                        {theme.emblem === 'crown'
+                          ? '♛'
+                          : theme.emblem === 'bow'
+                          ? '∞'
+                          : theme.emblem === 'blossom'
+                          ? '✿'
+                          : theme.emblem === 'moon'
+                          ? '☾'
+                          : theme.emblem === 'arch'
+                          ? '⌂'
+                          : theme.emblem === 'papyrus'
+                          ? '▲'
+                          : theme.emblem === 'grid'
+                          ? '▦'
+                          : theme.emblem === 'wave'
+                          ? '≈'
+                          : ''}
+                      </span>
                       <span className="diary-mini-title" style={{ color: theme.coverText }}>Diary</span>
                       <span className="diary-mini-sub" style={{ color: theme.coverSub }} />
                     </div>

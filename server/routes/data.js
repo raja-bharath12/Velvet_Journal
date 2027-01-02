@@ -21,8 +21,16 @@ const {
   logAudit,
 } = require('../db');
 const { requireAuth, requireUnlocked } = require('../auth');
-const { hasValidMagicBytes } = require('../security');
+const { hasValidMagicBytes, createRateLimiter } = require('../security');
 const { getLockedEntrySet, getUnlockedEntrySet, isFutureDate, isPastEditLockedForSession } = require('../dayLock');
+const dayLockRouter = require('./dayLock');
+
+const pdfExportLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  keyFn: (req) => `pdf-export:${req.user.id}:${req.ip}`,
+  message: 'Too many password-verified PDF export attempts. Please wait a few minutes.',
+});
 
 const MAX_IMPORT_ENTRIES = 10_000;
 const MAX_BODY_CHARS = 500_000;
@@ -71,6 +79,42 @@ function ensureTag(userId, name, color = '#7c5cbf') {
   );
   return id;
 }
+
+router.post('/export/diary-pages', pdfExportLimiter, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+
+  const lockedSet = getLockedEntrySet(req.user.id);
+  const unlockedSet = getUnlockedEntrySet(req.session.id);
+  const hasLockedPages = [...lockedSet].some((id) => !unlockedSet.has(id));
+
+  if (hasLockedPages) {
+    if (!req.user.day_lock_enabled || !req.user.day_lock_hash) {
+      return res.status(400).json({ error: 'Page-lock password is not configured for this account.' });
+    }
+    const password = String(req.body?.password || '');
+    if (!password) {
+      return res.status(400).json({ error: 'Enter your page-lock password to include locked pages in this PDF.' });
+    }
+    const check = await dayLockRouter.verifyDayLockPassword(req.user, password, req);
+    if (!check.ok) {
+      return res.status(check.status).json({ error: check.error, retryAfterSec: check.retryAfterSec });
+    }
+  }
+
+  // Ephemeral one-shot read ONLY: intentionally never touches session_unlocked_entries,
+  // so every locked page stays 100% locked inside the diary UI and all other APIs.
+  const rows = db
+    .prepare(`SELECT * FROM entries WHERE user_id = ? AND deleted_at IS NULL ORDER BY entry_date ASC`)
+    .all(req.user.id);
+  const hydrated = hydrateEntries(rows).map((entry) => ({
+    ...entry,
+    isEntryLocked: false,
+    isDayLocked: false,
+  }));
+  logAudit(req.user.id, hasLockedPages ? 'DIARY_PDF_EXPORT_ALL_LOCKED_VERIFIED' : 'DIARY_PDF_EXPORT', `${hydrated.length} page(s)`, req);
+  return res.json({ entries: hydrated });
+});
 
 router.get('/export/txt', (req, res) => {
   const entries = getAllActiveEntries(req.user.id, req.session.id);

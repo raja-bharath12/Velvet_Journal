@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import { BookOpen, Check, Download, Lock, Printer, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { BookOpen, Check, Download, Eye, EyeOff, Lock, Printer, ShieldCheck, X } from 'lucide-react';
+import { api } from '../api';
 import {
   DIARY_PDF_THEMES,
   generateDiaryPdf,
@@ -40,6 +41,12 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
   const [includeTags, setIncludeTags] = useState(true);
   const [includePageNumbers, setIncludePageNumbers] = useState(true);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+
+  // Ephemeral locked-page export choice: pages ALWAYS stay locked inside the diary UI!
+  const [exportScope, setExportScope] = useState<'unlocked' | 'all'>('unlocked');
+  const [lockPassword, setLockPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [pwError, setPwError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const selectedTheme = useMemo(
@@ -51,6 +58,36 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
     () => getExportablePages(entries, favoritesOnly),
     [entries, favoritesOnly]
   );
+
+  const allActiveCount = useMemo(
+    () => entries.filter((e) => !e.deletedAt && (!favoritesOnly || e.isFavorite)).length,
+    [entries, favoritesOnly]
+  );
+
+  // Clear password from memory whenever modal closes or scope switches back to unlocked-only
+  useEffect(() => {
+    if (!open) {
+      setLockPassword('');
+      setShowPw(false);
+      setPwError('');
+      setExportScope('unlocked');
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (exportScope !== 'all') {
+      setLockPassword('');
+      setPwError('');
+      setShowPw(false);
+    }
+  }, [exportScope]);
+
+  // If the user has ONLY locked pages (0 unlocked), gently pre-select "all" choice so they see what to do
+  useEffect(() => {
+    if (open && included.length === 0 && excludedLocked > 0) {
+      setExportScope('all');
+    }
+  }, [open, included.length, excludedLocked]);
 
   if (!open) return null;
 
@@ -70,28 +107,69 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
     favoritesOnly,
   };
 
+  const canExport =
+    exportScope === 'all' && excludedLocked > 0
+      ? allActiveCount > 0 && lockPassword.length > 0
+      : included.length > 0;
+
+  const resolvePagesForExport = async (): Promise<Entry[] | null> => {
+    if (exportScope !== 'all' || excludedLocked === 0) {
+      return entries;
+    }
+    if (!lockPassword) {
+      setPwError('Enter your page-lock password to include locked pages in this PDF.');
+      return null;
+    }
+    setPwError('');
+    const res = await api.getDiaryPagesForPdfExport(lockPassword);
+    return res.entries;
+  };
+
   const handleDownload = async () => {
     setBusy(true);
+    setPwError('');
     try {
-      const res = await generateDiaryPdf(entries, opts);
+      const targetEntries = await resolvePagesForExport();
+      if (!targetEntries) return;
+      const res = await generateDiaryPdf(targetEntries, opts);
       onNotify(
         res.nonLatinWarning
-          ? `Downloaded ${res.filename} (${res.pageCount} pages). Use Print Edition for non-Latin/emoji scripts.`
+          ? `Downloaded ${res.filename} (${res.pageCount} pages). Locked pages remain protected in your diary.`
+          : exportScope === 'all' && excludedLocked > 0
+          ? `Downloaded ${res.filename} (${res.pageCount} pages) — locked pages remain locked in your diary.`
           : `Downloaded ${res.filename} (${res.pageCount} pages)`
       );
       onClose();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not build diary PDF', true);
+      const msg = err instanceof Error ? err.message : 'Could not build diary PDF';
+      if (exportScope === 'all' && excludedLocked > 0) setPwError(msg);
+      else onNotify(msg, true);
     } finally {
+      // Never retain password after export attempt
+      setLockPassword('');
+      setShowPw(false);
       setBusy(false);
     }
   };
 
-  const handlePrintEdition = () => {
+  const handlePrintEdition = async () => {
+    setBusy(true);
+    setPwError('');
     try {
-      openPrintableDiaryEdition(entries, opts);
+      const targetEntries = await resolvePagesForExport();
+      if (!targetEntries) return;
+      openPrintableDiaryEdition(targetEntries, opts);
+      if (exportScope === 'all' && excludedLocked > 0) {
+        onNotify('Opened printable edition — locked pages remain locked in your diary.');
+      }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not open print preview', true);
+      const msg = err instanceof Error ? err.message : 'Could not open print preview';
+      if (exportScope === 'all' && excludedLocked > 0) setPwError(msg);
+      else onNotify(msg, true);
+    } finally {
+      setLockPassword('');
+      setShowPw(false);
+      setBusy(false);
     }
   };
 
@@ -139,7 +217,6 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
                 onClick={() => setThemeId(theme.id)}
               >
                 <div className="diary-theme-spread">
-                  {/* Cover miniature */}
                   <div
                     className="diary-mini-cover"
                     style={{
@@ -154,7 +231,6 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
                       <span className="diary-mini-sub" style={{ color: theme.coverSub }} />
                     </div>
                   </div>
-                  {/* Inner page miniature */}
                   <div
                     className={`diary-mini-page pattern-${theme.defaultPaper}`}
                     style={{
@@ -267,14 +343,104 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
           <label><input type="checkbox" checked={favoritesOnly} onChange={(e) => setFavoritesOnly(e.target.checked)} /> Favorites only</label>
         </div>
 
+        {/* Locked Pages Choice — One-shot password verification keeps pages LOCKED in the diary! */}
+        {excludedLocked > 0 && (
+          <div className="diary-pdf-scope-box" role="radiogroup" aria-label="Locked pages export option">
+            <div className="diary-scope-title">
+              <Lock size={14} style={{ color: 'var(--accent)' }} />
+              <span>
+                You have <strong>{excludedLocked}</strong> locked {excludedLocked === 1 ? 'page' : 'pages'}. Choose what to include:
+              </span>
+            </div>
+            <label className={`diary-scope-option ${exportScope === 'unlocked' ? 'active' : ''}`}>
+              <input
+                type="radio"
+                name="diary_pdf_scope"
+                checked={exportScope === 'unlocked'}
+                onChange={() => setExportScope('unlocked')}
+              />
+              <div>
+                <strong>Unlocked pages only ({included.length})</strong>
+                <span>Excludes locked pages completely. No password needed.</span>
+              </div>
+            </label>
+            <label className={`diary-scope-option ${exportScope === 'all' ? 'active' : ''}`}>
+              <input
+                type="radio"
+                name="diary_pdf_scope"
+                checked={exportScope === 'all'}
+                onChange={() => setExportScope('all')}
+              />
+              <div>
+                <strong>All pages including locked ({included.length + excludedLocked})</strong>
+                <span>Verify your page-lock password for this PDF only.</span>
+              </div>
+            </label>
+
+            {exportScope === 'all' && (
+              <div className="diary-scope-pw">
+                <div className="daylock-pw-wrap">
+                  <input
+                    type="text"
+                    name="vj_pdf_unlock_val"
+                    autoComplete="off"
+                    aria-autocomplete="none"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
+                    className={`pd-input ${showPw ? '' : 'secret-mask-input'}`}
+                    placeholder="Enter page-lock password to verify"
+                    value={lockPassword}
+                    onChange={(e) => {
+                      setLockPassword(e.target.value);
+                      if (pwError) setPwError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && canExport && !busy) void handleDownload();
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="daylock-eye-btn"
+                    onClick={() => setShowPw((v) => !v)}
+                    title={showPw ? 'Hide password' : 'Show password'}
+                  >
+                    {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+                <span className="diary-scope-shield">
+                  <ShieldCheck size={13} /> Pages stay strictly locked inside your diary — verified only for this one-time PDF download.
+                </span>
+                {pwError && <p className="error-text" style={{ margin: 0 }}>{pwError}</p>}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="diary-pdf-status-row">
           <span>
-            Ready to export <strong>{included.length}</strong> {included.length === 1 ? 'page' : 'pages'} •{' '}
-            {selectedTheme.name} ({previewPaper})
+            {exportScope === 'all' && excludedLocked > 0 ? (
+              <>
+                Ready to verify &amp; export <strong>{allActiveCount}</strong> {allActiveCount === 1 ? 'page' : 'pages'} •{' '}
+                {selectedTheme.name} ({previewPaper})
+              </>
+            ) : (
+              <>
+                Ready to export <strong>{included.length}</strong> {included.length === 1 ? 'page' : 'pages'} •{' '}
+                {selectedTheme.name} ({previewPaper})
+              </>
+            )}
           </span>
           {excludedLocked > 0 && (
             <span className="diary-pdf-locked-note">
-              <Lock size={12} /> {excludedLocked} locked {excludedLocked === 1 ? 'page' : 'pages'} excluded for privacy
+              <Lock size={12} />{' '}
+              {exportScope === 'all'
+                ? `${excludedLocked} locked ${excludedLocked === 1 ? 'page' : 'pages'} remain locked in diary`
+                : `${excludedLocked} locked ${excludedLocked === 1 ? 'page' : 'pages'} excluded`}
             </span>
           )}
         </div>
@@ -283,8 +449,8 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
           <button
             type="button"
             className="btn btn-sm"
-            disabled={busy || included.length === 0}
-            onClick={handlePrintEdition}
+            disabled={busy || !canExport}
+            onClick={() => void handlePrintEdition()}
             title="Uses browser Print → Save as PDF (best for emojis & non-Latin languages)"
           >
             <Printer size={14} /> Print / Full Unicode
@@ -296,10 +462,15 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={busy || included.length === 0}
+              disabled={busy || !canExport}
               onClick={() => void handleDownload()}
             >
-              <Download size={14} /> {busy ? 'Building PDF…' : 'Download PDF'}
+              <Download size={14} />{' '}
+              {busy
+                ? 'Building PDF…'
+                : exportScope === 'all' && excludedLocked > 0
+                ? 'Verify & Download PDF'
+                : 'Download PDF'}
             </button>
           </div>
         </div>

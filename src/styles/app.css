@@ -3729,6 +3729,79 @@ body {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Ephemeral Locked-Pages PDF Export Chooser */
+.diary-pdf-scope-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+}
+
+.diary-scope-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.diary-scope-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.diary-scope-option.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.diary-scope-option input[type='radio'] {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.diary-scope-option > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.diary-scope-option strong {
+  color: var(--text-primary);
+}
+
+.diary-scope-option span {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.diary-scope-pw {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.diary-scope-shield {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #16a34a;
+  font-weight: 500;
+}
 .entry-card:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

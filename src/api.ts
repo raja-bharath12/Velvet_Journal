@@ -531,6 +531,14 @@ export const api = {
   createIdea: (payload: { message: string; category?: string; rating?: number }) =>
     useOffline ? offlineApi.createIdea(payload) : request<{ idea: Idea }>('/api/ideas', { method: 'POST', body: JSON.stringify(payload) }),
 
+  getDiaryPagesForPdfExport: (password: string) =>
+    useOffline
+      ? offlineApi.exportAllEntriesWithPassword(password)
+      : request<{ entries: Entry[] }>('/api/export/diary-pages', {
+          method: 'POST',
+          body: JSON.stringify({ password }),
+        }),
+
   downloadExport: async (format: 'txt' | 'json' | 'zip') => {
     if (useOffline) {
       if (format === 'zip') throw new Error('ZIP export requires the PC server. Use JSON or TXT in offline mode.');

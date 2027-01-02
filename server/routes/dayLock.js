@@ -662,4 +662,5 @@ router.post('/security/past-edit/reset', async (req, res) => {
   return res.json({ ok: true, user: safeUser(updated, session) });
 });
 
+router.verifyDayLockPassword = verifyDayLockPassword;
 module.exports = router;

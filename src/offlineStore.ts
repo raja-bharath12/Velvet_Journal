@@ -1214,6 +1214,22 @@ export const offlineApi = {
     const visible = db.entries.filter((e) => !e.deletedAt && !(lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)));
     return new Blob([JSON.stringify({ app: 'Velvet Journal', version: 2, exportedAt: new Date().toISOString(), settings: db.settings, tags: db.tags, entries: visible }, null, 2)], { type: 'application/json' });
   },
+  // One-shot password-verified read for PDF diary export.
+  // Never adds entries to sessionUnlockedEntryIds so locked pages remain locked in the diary.
+  exportAllEntriesWithPassword: async (password: string): Promise<{ entries: Entry[] }> => {
+    await ensureHydrated();
+    const db = load();
+    const lockedIds = db.lockedEntryIds || [];
+    const hasLocked = lockedIds.some((id) => !sessionUnlockedEntryIds.has(id));
+    if (hasLocked) {
+      await checkEntryLockWithLockout(db, password);
+    }
+    const entries = db.entries
+      .filter((e) => !e.deletedAt)
+      .sort((a, b) => a.entryDate.localeCompare(b.entryDate))
+      .map((e) => hydrate(db, e, false));
+    return { entries };
+  },
   exportTxtBlob: () => {
     const db = load();
     const lockedIds = new Set(db.lockedEntryIds || []);

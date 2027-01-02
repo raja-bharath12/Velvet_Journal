@@ -491,6 +491,22 @@ export const api = {
   restoreEntry: (id: string) =>
     useOffline ? offlineApi.restoreEntry(id) : request<{ ok: boolean; entry: Entry }>(`/api/entries/${id}/restore`, { method: 'POST' }),
 
+  bulkRestoreEntries: (ids: string[]) =>
+    useOffline
+      ? offlineApi.bulkRestoreEntries(ids)
+      : request<{ ok: boolean; restoredCount: number; skippedLocked: number }>('/api/entries/bulk-restore', {
+          method: 'POST',
+          body: JSON.stringify({ ids }),
+        }),
+
+  bulkDeleteEntries: (ids: string[]) =>
+    useOffline
+      ? offlineApi.bulkDeleteEntries(ids)
+      : request<{ ok: boolean; deletedCount: number; skippedLocked: number }>('/api/entries/bulk-delete', {
+          method: 'POST',
+          body: JSON.stringify({ ids }),
+        }),
+
   emptyTrash: () => (useOffline ? offlineApi.emptyTrash() : request<{ ok: boolean; deletedCount: number }>('/api/entries/empty-trash', { method: 'POST' })),
 
   uploadAttachments: (entryId: string, files: File[]) => {

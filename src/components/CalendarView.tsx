@@ -449,8 +449,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--accent)', fontSize: 12.5, fontWeight: 600 }}>
-                          <Lock size={13} /> Locked page
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--accent)', fontSize: 12.5, fontWeight: 600, minWidth: 0 }}>
+                          <Lock size={13} style={{ flexShrink: 0 }} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {e.title?.trim() || 'Locked page'}
+                          </span>
                         </span>
                         <button
                           type="button"
@@ -570,7 +573,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <div className="locked-day-icon">
                   <Lock size={34} />
                 </div>
-                <h2>This page is locked</h2>
+                <h2>{activeEntry.title?.trim() || 'This page is locked'}</h2>
                 <p className="settings-desc">
                   Unlock this page with your page-lock password to read or edit it. Other pages on {selectedDay} stay unlocked.
                 </p>

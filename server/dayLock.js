@@ -41,8 +41,8 @@ function redactEntryIfLocked(entry, lockedEntrySet, unlockedEntrySet) {
   }
   return {
     id: entry.id,
-    title: 'Locked entry',
-    body: 'Unlock this entry with your lock password to read.',
+    title: entry.title || '',
+    body: 'Unlock this page with your lock password to read.',
     bodyHtml: '',
     mood: null,
     weather: null,

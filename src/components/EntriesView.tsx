@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, FileText, Flame, Globe, History, Lock, Mic, Pin, Plus, Star, Trash2, Unlock, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, FileText, Flame, Globe, History, Lock, Mic, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import { api } from '../api';
 import { t } from '../constants';
 import type { Entry, HistoricalEvent, Settings, Tag } from '../types';
@@ -117,8 +117,104 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
   const [slideDir, setSlideDir] = useState<'next' | 'prev' | null>(null);
   const [emptyTrashConfirmOpen, setEmptyTrashConfirmOpen] = useState(false);
   const [emptyTrashBusy, setEmptyTrashBusy] = useState(false);
+  const [selectedDeletedIds, setSelectedDeletedIds] = useState<Set<string>>(() => new Set());
+  const [bulkDeleteConfirmIds, setBulkDeleteConfirmIds] = useState<string[] | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const selectAllRef = useRef<HTMLInputElement>(null);
   const lockedSwipeRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const lang = settings.language;
+
+  const isEntryLockedCheck = (e: Entry) =>
+    Boolean(e.isEntryLocked || e.isDayLocked || (lockedSet.has(e.id) && !unlockedSet.has(e.id)));
+
+  const selectableDeletedIds =
+    mode === 'deleted' ? entries.filter((e) => !isEntryLockedCheck(e)).map((e) => e.id) : [];
+  const allSelectableChecked =
+    selectableDeletedIds.length > 0 && selectableDeletedIds.every((id) => selectedDeletedIds.has(id));
+  const someSelectableChecked =
+    selectableDeletedIds.some((id) => selectedDeletedIds.has(id)) && !allSelectableChecked;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelectableChecked;
+    }
+  }, [someSelectableChecked]);
+
+  // Prune any selected IDs that are no longer in the deleted list (e.g. after restore/delete/lock)
+  useEffect(() => {
+    if (mode !== 'deleted') {
+      if (selectedDeletedIds.size > 0) setSelectedDeletedIds(new Set());
+      return;
+    }
+    const valid = new Set(entries.filter((e) => !isEntryLockedCheck(e)).map((e) => e.id));
+    setSelectedDeletedIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [mode, entries, lockedEntryIds, unlockedEntryIds]);
+
+  const toggleSelectDeleted = (id: string) => {
+    setSelectedDeletedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllDeleted = () => {
+    if (allSelectableChecked) {
+      setSelectedDeletedIds(new Set());
+    } else {
+      setSelectedDeletedIds(new Set(selectableDeletedIds));
+    }
+  };
+
+  const handleBulkRestore = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await api.bulkRestoreEntries(ids);
+      setSelectedDeletedIds(new Set());
+      await onRefreshAll();
+      onNotify(
+        `Restored ${res.restoredCount} ${res.restoredCount === 1 ? 'page' : 'pages'}${
+          res.skippedLocked > 0 ? ` (${res.skippedLocked} locked skipped)` : ''
+        }`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not restore pages', true);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleBulkDeleteConfirm = async () => {
+    const ids = bulkDeleteConfirmIds;
+    if (!ids || ids.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await api.bulkDeleteEntries(ids);
+      setBulkDeleteConfirmIds(null);
+      setSelectedDeletedIds(new Set());
+      onSelectEntry(null);
+      await onRefreshAll();
+      onNotify(
+        `Permanently deleted ${res.deletedCount} ${res.deletedCount === 1 ? 'page' : 'pages'}${
+          res.skippedLocked > 0 ? ` (${res.skippedLocked} locked skipped)` : ''
+        }`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not delete pages', true);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const backwardCount = selectedIndex >= 0 ? selectedIndex : 0;
   const forwardCount = selectedIndex >= 0 ? Math.max(0, entries.length - 1 - selectedIndex) : 0;
@@ -195,17 +291,150 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
         </div>
       </div>
 
+      {mode === 'deleted' ? (
+        <div className="deleted-full-pane">
+          <div className="deleted-toolbar">
+            <label className="deleted-select-all">
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                checked={allSelectableChecked}
+                disabled={selectableDeletedIds.length === 0 || bulkBusy}
+                onChange={toggleSelectAllDeleted}
+              />
+              <span>Select all</span>
+            </label>
+            <span className="deleted-toolbar-count">
+              {selectedDeletedIds.size > 0
+                ? `${selectedDeletedIds.size} selected`
+                : `${entries.length} ${entries.length === 1 ? 'page' : 'pages'}`}
+              {entries.length > selectableDeletedIds.length && (
+                <> • {entries.length - selectableDeletedIds.length} locked</>
+              )}
+            </span>
+            {selectedDeletedIds.size > 0 && (
+              <div className="deleted-toolbar-actions">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkRestore([...selectedDeletedIds])}
+                >
+                  <RotateCcw size={14} /> Restore selected ({selectedDeletedIds.size})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  disabled={bulkBusy}
+                  onClick={() => setBulkDeleteConfirmIds([...selectedDeletedIds])}
+                >
+                  <Trash2 size={14} /> Delete selected ({selectedDeletedIds.size})
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="deleted-list-scroll">
+            {entries.length === 0 ? (
+              <div className="empty-state" style={{ padding: '64px 20px' }}>
+                <div className="empty-state-icon">
+                  <Trash2 size={44} strokeWidth={1.6} />
+                </div>
+                <h2>Trash is empty</h2>
+                <p>Deleted pages appear here so you can restore them anytime or delete them permanently.</p>
+              </div>
+            ) : (
+              entries.map((entry) => {
+                const isLocked = isEntryLockedCheck(entry);
+                const checked = !isLocked && selectedDeletedIds.has(entry.id);
+                const deletedLabel = entry.deletedAt
+                  ? `Deleted ${new Date(entry.deletedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+                  : '';
+                return (
+                  <div
+                    key={entry.id}
+                    className={`deleted-row ${checked ? 'selected' : ''} ${isLocked ? 'locked' : ''}`}
+                    onClick={() => {
+                      if (!isLocked) toggleSelectDeleted(entry.id);
+                    }}
+                  >
+                    <label
+                      className="deleted-row-check"
+                      onClick={(ev) => ev.stopPropagation()}
+                      title={isLocked ? 'Unlock this page before selecting' : 'Select page'}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={isLocked || bulkBusy}
+                        onChange={() => toggleSelectDeleted(entry.id)}
+                      />
+                    </label>
+
+                    <div className="deleted-row-main">
+                      <div className="deleted-row-head">
+                        <span className="deleted-row-title">
+                          {isLocked && <Lock size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />}
+                          <span>{entry.title?.trim() || (isLocked ? 'Locked page' : 'Untitled page')}</span>
+                        </span>
+                        <span className="deleted-row-date">
+                          {formatCardDate(entry.entryDate, settings)}
+                          {deletedLabel ? ` • ${deletedLabel}` : ''}
+                        </span>
+                      </div>
+                      <p className="deleted-row-excerpt">
+                        {isLocked
+                          ? 'Unlock this page with your page-lock password to read, restore, or delete it.'
+                          : entry.body || 'Empty page'}
+                      </p>
+                    </div>
+
+                    <div className="deleted-row-actions" onClick={(ev) => ev.stopPropagation()}>
+                      {isLocked ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          onClick={() => onUnlockEntry(entry)}
+                        >
+                          <Unlock size={13} /> Unlock
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={bulkBusy}
+                            onClick={() => void handleBulkRestore([entry.id])}
+                          >
+                            <RotateCcw size={13} /> Restore
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            disabled={bulkBusy}
+                            onClick={() => setBulkDeleteConfirmIds([entry.id])}
+                          >
+                            <Trash2 size={13} /> Delete
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : (
       <div className={`split-pane ${selected ? 'has-mobile-editor' : ''}`}>
         <div className="entries-list-pane">
           <div className="entries-list-toolbar">
             <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
               {entries.length} {entries.length === 1 ? 'page' : 'pages'}
             </span>
-            {mode !== 'deleted' && (
-              <button type="button" className="icon-btn" title={t(lang, 'newEntry')} onClick={() => void onCreateEntry()}>
-                <Plus size={16} />
-              </button>
-            )}
+            <button type="button" className="icon-btn" title={t(lang, 'newEntry')} onClick={() => void onCreateEntry()}>
+              <Plus size={16} />
+            </button>
           </div>
 
           <div className="entries-list-scroll">
@@ -304,9 +533,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
             {entries.length === 0 ? (
               <div className="empty-state" style={{ padding: '40px 16px' }}>
                 <p>
-                  {mode === 'deleted'
-                    ? 'Trash is empty.'
-                    : mode === 'favorites'
+                  {mode === 'favorites'
                     ? 'No favorite pages yet. Tap the star icon inside any page to add it here.'
                     : 'No pages match yet. Tap New page to start writing.'}
                 </p>
@@ -354,7 +581,8 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                         </button>
                       </div>
                       <p className="entry-card-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <Lock size={13} style={{ color: 'var(--accent)' }} /> Locked page
+                        <Lock size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                        <span>{entry.title?.trim() || 'Locked page'}</span>
                       </p>
                       <p className="entry-card-excerpt">Unlock this page with your lock password to read.</p>
                     </div>
@@ -389,21 +617,19 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                       </span>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                         {settings.trackMood && entry.mood && <MoodIcon mood={entry.mood} styleIndex={settings.moodStyle} size={20} />}
-                        {mode !== 'deleted' && (
-                          <button
-                            type="button"
-                            className={`entry-card-lock-btn ${isSessionUnlocked ? 'active' : ''}`}
-                            title={isSessionUnlocked ? 'Re-lock page' : 'Lock this page'}
-                            aria-label={isSessionUnlocked ? 'Re-lock page' : 'Lock this page'}
-                            onClick={(ev) => {
-                              ev.stopPropagation();
-                              if (isSessionUnlocked) onRelockEntry(entry);
-                              else onLockEntry(entry);
-                            }}
-                          >
-                            <Lock size={12.5} />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className={`entry-card-lock-btn ${isSessionUnlocked ? 'active' : ''}`}
+                          title={isSessionUnlocked ? 'Re-lock page' : 'Lock this page'}
+                          aria-label={isSessionUnlocked ? 'Re-lock page' : 'Lock this page'}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            if (isSessionUnlocked) onRelockEntry(entry);
+                            else onLockEntry(entry);
+                          }}
+                        >
+                          <Lock size={12.5} />
+                        </button>
                       </span>
                     </div>
                     {entry.title && <p className="entry-card-title">{entry.title}</p>}
@@ -435,9 +661,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
               </div>
               <h2>{t(lang, 'pickEntry')}</h2>
               <p>
-                {mode === 'deleted'
-                  ? 'Open a page to read it before you restore it or delete it for good.'
-                  : mode === 'favorites'
+                {mode === 'favorites'
                   ? 'Select a favorite page or star any page to keep it handy here.'
                   : 'Select a page or start a new rich-text page with mood or voice notes. Everything saves automatically.'}
               </p>
@@ -503,7 +727,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
                 <div className="locked-day-icon">
                   <Lock size={34} />
                 </div>
-                <h2>This page is locked</h2>
+                <h2>{selected.title?.trim() || 'This page is locked'}</h2>
                 <p className="settings-desc">
                   Unlock this page with your page-lock password to view or edit it. Other pages on the same day stay unlocked.
                 </p>
@@ -526,7 +750,7 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
             entry={selected}
             tags={tags}
             settings={settings}
-            isDeleted={mode === 'deleted'}
+            isDeleted={false}
             isEntryProtected={lockedSet.has(selected.id)}
             entryIndex={selectedIndex}
             entryTotal={entries.length}
@@ -553,6 +777,29 @@ export const EntriesView: React.FC<EntriesViewProps> = ({
           />
         )}
       </div>
+      )}
+
+      <ConfirmModal
+        open={bulkDeleteConfirmIds !== null}
+        title={
+          bulkDeleteConfirmIds && bulkDeleteConfirmIds.length > 1
+            ? `Delete ${bulkDeleteConfirmIds.length} pages permanently?`
+            : 'Delete page permanently?'
+        }
+        message={
+          bulkDeleteConfirmIds && bulkDeleteConfirmIds.length > 1
+            ? `These ${bulkDeleteConfirmIds.length} selected pages and their voice notes will be permanently removed. This cannot be undone.`
+            : 'This page and its voice notes will be permanently removed. This cannot be undone.'
+        }
+        confirmLabel="Delete forever"
+        cancelLabel="Cancel"
+        danger
+        busy={bulkBusy}
+        onCancel={() => {
+          if (!bulkBusy) setBulkDeleteConfirmIds(null);
+        }}
+        onConfirm={() => void handleBulkDeleteConfirm()}
+      />
 
       <ConfirmModal
         open={emptyTrashConfirmOpen}

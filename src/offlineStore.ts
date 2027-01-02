@@ -355,8 +355,8 @@ function hydrate(db: OfflineDB, raw: OfflineDB['entries'][number], redact = fals
   if (isLocked) {
     return {
       id: raw.id,
-      title: 'Locked entry',
-      body: 'Unlock this entry with your lock password to read.',
+      title: raw.title || '',
+      body: 'Unlock this page with your lock password to read.',
       bodyHtml: '',
       mood: null,
       weather: null,
@@ -886,6 +886,46 @@ export const offlineApi = {
     target.deletedAt = null;
     save(db);
     return { ok: true, entry: hydrate(db, target) };
+  },
+  bulkRestoreEntries: async (ids: string[]) => {
+    const db = load();
+    const lockedIds = new Set(db.lockedEntryIds || []);
+    const targetSet = new Set(ids);
+    let restoredCount = 0;
+    let skippedLocked = 0;
+    const nowIso = new Date().toISOString();
+    for (const e of db.entries) {
+      if (!e.deletedAt || !targetSet.has(e.id)) continue;
+      if (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)) {
+        skippedLocked += 1;
+        continue;
+      }
+      e.deletedAt = null;
+      e.updatedAt = nowIso;
+      restoredCount += 1;
+    }
+    save(db);
+    return { ok: true, restoredCount, skippedLocked };
+  },
+  bulkDeleteEntries: async (ids: string[]) => {
+    const db = load();
+    const lockedIds = new Set(db.lockedEntryIds || []);
+    const targetSet = new Set(ids);
+    let deletedCount = 0;
+    let skippedLocked = 0;
+    db.entries = db.entries.filter((e) => {
+      if (!e.deletedAt || !targetSet.has(e.id)) return true;
+      if (lockedIds.has(e.id) && !sessionUnlockedEntryIds.has(e.id)) {
+        skippedLocked += 1;
+        return true;
+      }
+      deletedCount += 1;
+      db.lockedEntryIds = (db.lockedEntryIds || []).filter((x) => x !== e.id);
+      sessionUnlockedEntryIds.delete(e.id);
+      return false;
+    });
+    save(db);
+    return { ok: true, deletedCount, skippedLocked };
   },
   emptyTrash: async () => {
     const db = load();

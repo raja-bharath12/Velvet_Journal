@@ -291,7 +291,7 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
       if (!ed.contains(range.commonAncestorContainer)) return;
       savedRangeRef.current = range.cloneRange();
       try {
-        setActiveFormats({
+        const nextFormats = {
           bold: document.queryCommandState('bold'),
           italic: document.queryCommandState('italic'),
           underline: document.queryCommandState('underline'),
@@ -301,10 +301,16 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
           justifyLeft: document.queryCommandState('justifyLeft'),
           justifyCenter: document.queryCommandState('justifyCenter'),
           justifyRight: document.queryCommandState('justifyRight'),
+        };
+        setActiveFormats((prev) => {
+          for (const k of Object.keys(nextFormats) as Array<keyof typeof nextFormats>) {
+            if (prev[k] !== nextFormats[k]) return nextFormats;
+          }
+          return prev;
         });
         const rawBlock = String(document.queryCommandValue('formatBlock') || '').toUpperCase().replace(/[<>]/g, '');
-        if (rawBlock === 'H1' || rawBlock === 'H2' || rawBlock === 'BLOCKQUOTE') setBlockType(rawBlock);
-        else setBlockType('P');
+        const nextBlock = rawBlock === 'H1' || rawBlock === 'H2' || rawBlock === 'BLOCKQUOTE' ? rawBlock : 'P';
+        setBlockType((prev) => (prev === nextBlock ? prev : nextBlock));
       } catch {
         // ignore unsupported queryCommandState in headless browsers
       }

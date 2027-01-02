@@ -96,7 +96,7 @@ export const LANGUAGES = [
 const UI_STRINGS: Record<string, Record<string, string>> = {
   en: {
     search: 'Search',
-    entries: 'Pages',
+    entries: 'Diary',
     favorites: 'Favorites',
     calendar: 'Calendar',
     explore: 'Explore',

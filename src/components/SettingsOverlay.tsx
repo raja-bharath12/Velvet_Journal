@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import {
   ArrowUpFromLine,
   Bell,
+  BookOpen,
   Calendar,
   Check,
   Edit2,
@@ -57,7 +58,8 @@ import {
   THEME_COLORS,
   WHATS_NEW,
 } from '../constants';
-import type { AuditLog, GeocodeCity, MailStatus, SessionInfo, Settings, SettingsSection, StorageStats, Tag, User, WebAuthnCredentialInfo } from '../types';
+import type { AuditLog, Entry, GeocodeCity, MailStatus, SessionInfo, Settings, SettingsSection, StorageStats, Tag, User, WebAuthnCredentialInfo } from '../types';
+import { DiaryPdfModal } from './DiaryPdfModal';
 import { MoodIcon } from './MoodIcon';
 import { Toggle } from './Toggle';
 
@@ -67,6 +69,7 @@ interface SettingsOverlayProps {
   user: User;
   settings: Settings;
   tags: Tag[];
+  entries?: Entry[];
   activeSessionsCount: number;
   totalEntries: number;
   onClose: () => void;
@@ -139,6 +142,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   user,
   settings,
   tags,
+  entries = [],
   activeSessionsCount,
   totalEntries,
   onClose,
@@ -208,6 +212,7 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deletePw, setDeletePw] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const isNativeAndroid = isCapacitorAndroidApp();
   const [autoLockMin, setAutoLockMin] = useState<number>(() => {
     const raw = Number(localStorage.getItem('vj_autolock_min') ?? '2');
@@ -1483,27 +1488,23 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
               <h2>Data</h2>
               <p className="settings-desc" style={{ paddingRight: 32 }}>
                 {isOfflineMode()
-                  ? 'Your entries, tags, and voice notes are saved privately on this device.'
-                  : 'Your entries, tags, and voice notes are saved automatically to your database.'}
+                  ? 'Your pages, tags, and voice notes are saved privately on this device.'
+                  : 'Your pages, tags, and voice notes are saved automatically to your database.'}
               </p>
 
               <h3>Export</h3>
               <div className="setting-row-text">
-                <span className="setting-row-title">Text export</span>
+                <span className="setting-row-title">Download your diary</span>
                 <span className="setting-row-desc">
-                  Export your diary entries as a plain text file. Great for reading and archiving.
+                  Choose a cover &amp; inner page theme and download all your unlocked diary pages as a print-ready PDF book.
                 </span>
                 <div style={{ marginTop: 6 }}>
                   <button
                     type="button"
-                    className="btn btn-sm"
-                    onClick={() =>
-                      void api
-                        .downloadExport('txt')
-                        .catch((err) => onNotify(err instanceof Error ? err.message : 'Export failed', true))
-                    }
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setPdfModalOpen(true)}
                   >
-                    Export TXT
+                    <BookOpen size={14} /> Download your diary
                   </button>
                 </div>
               </div>
@@ -2255,6 +2256,14 @@ export const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
           </div>
         </div>
       </div>
+
+      <DiaryPdfModal
+        open={pdfModalOpen}
+        entries={entries}
+        defaultAuthor={user.name}
+        onClose={() => setPdfModalOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

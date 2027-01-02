@@ -34,6 +34,9 @@ async function getFirebasePublicCerts() {
   return certs;
 }
 
+// Pre-warm Google public signing certs on startup so the first Firebase login avoids cold network latency
+getFirebasePublicCerts().catch(() => {});
+
 function decodeBase64Url(str) {
   const padded = str.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(str.length / 4) * 4, '=');
   return Buffer.from(padded, 'base64');

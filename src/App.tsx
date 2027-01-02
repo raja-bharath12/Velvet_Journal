@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { registerPlugin } from '@capacitor/core';
 import { Calendar, Globe, Lock, Menu, Plus, Settings as SettingsIcon, SlidersHorizontal } from 'lucide-react';
 import { api, isOfflineMode, setOnLockedHandler } from './api';
@@ -771,7 +771,41 @@ export const App: React.FC = () => {
     [settings?.entryOrder, activeView]
   );
 
+  useEffect(() => {
+    if (!user || !settings || user.isLocked) return;
+    // Preload lazy route chunks on idle so clicking Calendar, Explore, or Settings is instant
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const preload = () => {
+      void import('./components/CalendarView');
+      void import('./components/ExploreView');
+      void import('./components/SettingsOverlay');
+    };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(preload, { timeout: 1800 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(preload, 900);
+    return () => window.clearTimeout(timer);
+  }, [user?.id, user?.isLocked, Boolean(settings)]);
+
   const handleEntryUpdated = (updated: Entry) => {
+    const existing =
+      allEntriesForCal.find((e) => e.id === updated.id) ||
+      entries.find((e) => e.id === updated.id);
+    const tagsChanged =
+      !existing ||
+      existing.tags.length !== updated.tags.length ||
+      existing.tags.some((tg, i) => tg.id !== updated.tags[i]?.id);
+    const statsChanged =
+      !existing ||
+      existing.mood !== updated.mood ||
+      existing.entryDate.slice(0, 10) !== updated.entryDate.slice(0, 10) ||
+      existing.deletedAt !== updated.deletedAt ||
+      tagsChanged;
+
     setEntries((prev) => {
       if (activeView === 'favorites' && !updated.isFavorite) {
         return prev.filter((e) => e.id !== updated.id);
@@ -782,8 +816,9 @@ export const App: React.FC = () => {
     if (activeView === 'favorites' && !updated.isFavorite && selectedEntryId === updated.id) {
       setSelectedEntryId(null);
     }
-    void loadTags();
-    void loadStats();
+    // Only re-fetch tags/stats when metadata actually changed — prevents network storms while typing!
+    if (tagsChanged) void loadTags();
+    if (statsChanged) void loadStats();
   };
 
   const handleEntryDuplicated = (copy: Entry) => {
@@ -1008,7 +1043,10 @@ export const App: React.FC = () => {
   }
 
   const activeTag = tags.find((tg) => tg.id === selectedTagId) || null;
-  const favoriteCount = allEntriesForCal.filter((e) => e.isFavorite && !e.deletedAt).length;
+  const favoriteCount = useMemo(
+    () => allEntriesForCal.filter((e) => e.isFavorite && !e.deletedAt).length,
+    [allEntriesForCal]
+  );
   const headerTitle =
     activeView === 'deleted'
       ? t(settings.language, 'deleted')
@@ -1283,6 +1321,7 @@ export const App: React.FC = () => {
         user={user}
         settings={settings}
         tags={tags}
+        entries={allEntriesForCal}
         activeSessionsCount={activeSessions}
         totalEntries={stats?.totalEntriesAllTime ?? allEntriesForCal.length}
         onClose={() => setSettingsOpen(false)}

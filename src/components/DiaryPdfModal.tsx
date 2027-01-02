@@ -362,8 +362,10 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
               value={pageFormat}
               onChange={(e) => setPageFormat(e.target.value as DiaryPageFormat)}
             >
+              <option value="a6">A6 Pocket Diary (105 × 148 mm)</option>
               <option value="a5">A5 Diary Book (148 × 210 mm)</option>
               <option value="a4">A4 Full Page (210 × 297 mm)</option>
+              <option value="letter">US Letter (216 × 279 mm)</option>
             </select>
           </label>
           <label className="diary-pdf-field">
@@ -392,7 +394,7 @@ export const DiaryPdfModal: React.FC<DiaryPdfModalProps> = ({
 
         <div className="diary-pdf-checks">
           <label><input type="checkbox" checked={includeCover} onChange={(e) => setIncludeCover(e.target.checked)} /> Cover page</label>
-          <label><input type="checkbox" checked={includeSummary} onChange={(e) => setIncludeSummary(e.target.checked)} /> Summary page</label>
+          <label><input type="checkbox" checked={includeSummary} onChange={(e) => setIncludeSummary(e.target.checked)} /> Mood chart &amp; year calendar (2 pages)</label>
           <label><input type="checkbox" checked={includeMoodAndWeather} onChange={(e) => setIncludeMoodAndWeather(e.target.checked)} /> Mood &amp; weather</label>
           <label><input type="checkbox" checked={includeTags} onChange={(e) => setIncludeTags(e.target.checked)} /> Tags</label>
           <label><input type="checkbox" checked={includePageNumbers} onChange={(e) => setIncludePageNumbers(e.target.checked)} /> Page numbers</label>

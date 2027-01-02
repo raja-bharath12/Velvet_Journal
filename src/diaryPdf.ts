@@ -24,7 +24,7 @@ export type DiaryPdfThemeId =
   | 'starry-night';
 
 export type DiaryPaperPattern = 'default' | 'lined' | 'dots' | 'blank';
-export type DiaryPageFormat = 'a5' | 'a4';
+export type DiaryPageFormat = 'a6' | 'a5' | 'a4' | 'letter';
 export type DiaryLayoutMode = 'per-entry' | 'compact';
 
 export interface DiaryPdfTheme {
@@ -654,6 +654,227 @@ function formatShortSpan(entries: Entry[]): string {
   return f === l ? f : `${f} - ${l}`;
 }
 
+const MOOD_EMOJIS: Record<number, string> = {
+  1: '😣',
+  2: '😔',
+  3: '😐',
+  4: '🙂',
+  5: '😄',
+};
+
+const CAL_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+const CAL_WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+interface FormatMetrics {
+  borderOuter: number;
+  borderInner: number;
+  spineX: number;
+  hdrTextY: number;
+  hdrLineY: number;
+  pageNumY: number;
+  footerNoteY: number;
+  diaryMarginX: number;
+  diaryMarginTop: number;
+  diaryMarginBottom: number;
+  ovMarginX: number;
+  ovStartY: number;
+  ovBottomLimit: number;
+  coverTitleSize: number;
+  coverSubSize: number;
+  baseBodySize: number;
+  entryTitleSize: number;
+}
+
+function getFormatMetrics(fmt: DiaryPageFormat, H: number): FormatMetrics {
+  if (fmt === 'a6') {
+    return {
+      borderOuter: 3.0,
+      borderInner: 4.3,
+      spineX: 9.0,
+      hdrTextY: 8.2,
+      hdrLineY: 9.6,
+      pageNumY: H - 6.0,
+      footerNoteY: H - 8.5,
+      diaryMarginX: 8.5,
+      diaryMarginTop: 13,
+      diaryMarginBottom: 11.5,
+      ovMarginX: 7.0,
+      ovStartY: 14.0,
+      ovBottomLimit: H - 11.6,
+      coverTitleSize: 18,
+      coverSubSize: 9.5,
+      baseBodySize: 8.6,
+      entryTitleSize: 12,
+    };
+  }
+  if (fmt === 'a5') {
+    return {
+      borderOuter: 5.5,
+      borderInner: 7.3,
+      spineX: 13.5,
+      hdrTextY: 11.5,
+      hdrLineY: 13.3,
+      pageNumY: H - 8.5,
+      footerNoteY: H - 12.2,
+      diaryMarginX: 15,
+      diaryMarginTop: 20,
+      diaryMarginBottom: 16,
+      ovMarginX: 10.5,
+      ovStartY: 19.2,
+      ovBottomLimit: H - 16.8,
+      coverTitleSize: 24,
+      coverSubSize: 12,
+      baseBodySize: 10,
+      entryTitleSize: 14,
+    };
+  }
+  // a4 and letter share spacious full-book proportions
+  return {
+    borderOuter: 7.5,
+    borderInner: 9.8,
+    spineX: 18,
+    hdrTextY: 14.5,
+    hdrLineY: 16.5,
+    pageNumY: H - 10.5,
+    footerNoteY: H - 15.0,
+    diaryMarginX: 22,
+    diaryMarginTop: 26,
+    diaryMarginBottom: 22,
+    ovMarginX: 14.5,
+    ovStartY: 23.5,
+    ovBottomLimit: H - 20.6,
+    coverTitleSize: 32,
+    coverSubSize: 14,
+    baseBodySize: 11,
+    entryTitleSize: 16.5,
+  };
+}
+
+function localDateKey(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return String(iso || '').slice(0, 10);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+interface DayCalEntry {
+  mood: number | null;
+  isFavorite: boolean;
+  count: number;
+}
+
+function buildCalendarIndex(entries: Entry[]): {
+  years: number[];
+  dayMap: Map<string, DayCalEntry>;
+} {
+  const chrono = [...entries].sort((a, b) => a.entryDate.localeCompare(b.entryDate));
+  const dayMap = new Map<string, DayCalEntry>();
+  const yearSet = new Set<number>();
+
+  for (const e of chrono) {
+    const key = localDateKey(e.entryDate);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) continue;
+    yearSet.add(Number(key.slice(0, 4)));
+    const prev = dayMap.get(key) || { mood: null, isFavorite: false, count: 0 };
+    const m = e.mood && e.mood >= 1 && e.mood <= 5 ? Math.round(e.mood) : null;
+    dayMap.set(key, {
+      mood: m ?? prev.mood,
+      isFavorite: prev.isFavorite || Boolean(e.isFavorite),
+      count: prev.count + 1,
+    });
+  }
+
+  const years = [...yearSet].sort((a, b) => a - b);
+  return {
+    years: years.length > 0 ? years : [new Date().getFullYear()],
+    dayMap,
+  };
+}
+
+// Draws a smooth quadratic curve with plain line segments (compatible across all jsPDF builds)
+function strokeQuadCurve(
+  doc: { line: (x1: number, y1: number, x2: number, y2: number) => void },
+  x0: number,
+  y0: number,
+  cx: number,
+  cy: number,
+  x1: number,
+  y1: number,
+  steps = 6
+) {
+  let px = x0;
+  let py = y0;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const inv = 1 - t;
+    const nx = inv * inv * x0 + 2 * inv * t * cx + t * t * x1;
+    const ny = inv * inv * y0 + 2 * inv * t * cy + t * t * y1;
+    doc.line(px, py, nx, ny);
+    px = nx;
+    py = ny;
+  }
+}
+
+// Vector mood face matching MOOD_META colors (standard PDF fonts cannot draw Unicode emojis)
+function drawVectorMoodFace(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  doc: any,
+  cx: number,
+  cy: number,
+  r: number,
+  mood: number
+) {
+  const meta = MOOD_META[mood];
+  if (!meta) return;
+  doc.setFillColor(...hexToRgb(meta.color));
+  doc.circle(cx, cy, r, 'F');
+
+  doc.setDrawColor(255, 255, 255);
+  doc.setFillColor(255, 255, 255);
+  const sw = Math.max(0.14, r * 0.17);
+  doc.setLineWidth(sw);
+  if (typeof doc.setLineCap === 'function') doc.setLineCap('round');
+
+  const eyeX = r * 0.34;
+  const eyeY = cy - r * 0.2;
+  const eyeR = Math.max(0.11, r * 0.14);
+
+  if (mood === 5) {
+    // Great: happy arched eyes + wide smile
+    strokeQuadCurve(doc, cx - eyeX - r * 0.15, eyeY + r * 0.05, cx - eyeX, eyeY - r * 0.24, cx - eyeX + r * 0.15, eyeY + r * 0.05, 5);
+    strokeQuadCurve(doc, cx + eyeX - r * 0.15, eyeY + r * 0.05, cx + eyeX, eyeY - r * 0.24, cx + eyeX + r * 0.15, eyeY + r * 0.05, 5);
+    strokeQuadCurve(doc, cx - r * 0.45, cy + r * 0.15, cx, cy + r * 0.72, cx + r * 0.45, cy + r * 0.15, 6);
+  } else if (mood === 4) {
+    // Good: dot eyes + gentle smile
+    doc.circle(cx - eyeX, eyeY, eyeR, 'F');
+    doc.circle(cx + eyeX, eyeY, eyeR, 'F');
+    strokeQuadCurve(doc, cx - r * 0.4, cy + r * 0.18, cx, cy + r * 0.58, cx + r * 0.4, cy + r * 0.18, 6);
+  } else if (mood === 3) {
+    // Okay: dot eyes + straight mouth
+    doc.circle(cx - eyeX, eyeY, eyeR, 'F');
+    doc.circle(cx + eyeX, eyeY, eyeR, 'F');
+    doc.line(cx - r * 0.36, cy + r * 0.3, cx + r * 0.36, cy + r * 0.3);
+  } else if (mood === 2) {
+    // Low: dot eyes + downturn mouth
+    doc.circle(cx - eyeX, eyeY, eyeR, 'F');
+    doc.circle(cx + eyeX, eyeY, eyeR, 'F');
+    strokeQuadCurve(doc, cx - r * 0.38, cy + r * 0.44, cx, cy + r * 0.08, cx + r * 0.38, cy + r * 0.44, 6);
+  } else {
+    // Awful: slanted brows + dot eyes + deep frown
+    doc.line(cx - eyeX - r * 0.16, eyeY - r * 0.26, cx - eyeX + r * 0.16, eyeY - r * 0.1);
+    doc.line(cx + eyeX + r * 0.16, eyeY - r * 0.26, cx + eyeX - r * 0.16, eyeY - r * 0.1);
+    doc.circle(cx - eyeX, eyeY + r * 0.06, eyeR * 0.92, 'F');
+    doc.circle(cx + eyeX, eyeY + r * 0.06, eyeR * 0.92, 'F');
+    strokeQuadCurve(doc, cx - r * 0.4, cy + r * 0.52, cx, cy + r * 0.1, cx + r * 0.4, cy + r * 0.52, 6);
+  }
+}
+
 export function getExportablePages(entries: Entry[], favoritesOnly = false): {
   included: Entry[];
   excludedLocked: number;
@@ -694,24 +915,27 @@ export async function generateDiaryPdf(
 
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
-  const marginX = options.pageFormat === 'a5' ? 16 : 22;
-  const marginTop = options.pageFormat === 'a5' ? 22 : 26;
-  const marginBottom = options.pageFormat === 'a5' ? 18 : 22;
+  const fm = getFormatMetrics(options.pageFormat, H);
+  const marginX = fm.diaryMarginX;
+  const marginTop = fm.diaryMarginTop;
+  const marginBottom = fm.diaryMarginBottom;
   const contentW = W - marginX * 2;
   const linePattern = options.paperPattern === 'default' ? theme.defaultPaper : options.paperPattern;
 
-  const paintPaper = (headerRight = '') => {
+  const paintPaper = (headerRight = '', paperOverride?: 'lined' | 'dots' | 'blank', headerMarginX?: number) => {
+    const activePattern = paperOverride ?? linePattern;
+    const hMarginX = headerMarginX ?? marginX;
     doc.setFillColor(...hexToRgb(theme.pageBg));
     doc.rect(0, 0, W, H, 'F');
 
-    // Subtle paper pattern (ruled lines or dot grid)
-    if (linePattern === 'lined') {
+    // Subtle paper pattern (ruled lines or dot grid) — skipped on overview/calendar sheets when blank
+    if (activePattern === 'lined') {
       doc.setDrawColor(...hexToRgb(theme.pageLine));
       doc.setLineWidth(0.18);
       for (let y = marginTop + 10; y < H - marginBottom - 2; y += 7.5) {
         doc.line(marginX, y, W - marginX, y);
       }
-    } else if (linePattern === 'dots') {
+    } else if (activePattern === 'dots') {
       doc.setFillColor(...hexToRgb(theme.pageLine));
       for (let y = marginTop + 4; y < H - marginBottom; y += 6.5) {
         for (let x = marginX + 1; x < W - marginX; x += 6.5) {
@@ -720,39 +944,43 @@ export async function generateDiaryPdf(
       }
     }
 
-    // Ornate double-border on royal inner pages; single hairline on others
+    // Ornate double-border on royal inner pages; single hairline on others (scaled cleanly for A6/A5/A4/Letter)
     if (theme.category === 'royal') {
+      const bo = fm.borderOuter;
+      const bi = fm.borderInner;
       doc.setDrawColor(...hexToRgb(theme.pageBorder));
-      doc.setLineWidth(0.5);
-      doc.rect(7.5, 7.5, W - 15, H - 15, 'S');
-      doc.setLineWidth(0.2);
-      doc.rect(9.8, 9.8, W - 19.6, H - 19.6, 'S');
+      doc.setLineWidth(options.pageFormat === 'a6' ? 0.38 : 0.5);
+      doc.rect(bo, bo, W - bo * 2, H - bo * 2, 'S');
+      doc.setLineWidth(options.pageFormat === 'a6' ? 0.16 : 0.2);
+      doc.rect(bi, bi, W - bi * 2, H - bi * 2, 'S');
       doc.setFillColor(...hexToRgb(theme.pageAccent));
+      const dotR = options.pageFormat === 'a6' ? 0.6 : 0.9;
       for (const [cx, cy] of [
-        [7.5, 7.5],
-        [W - 7.5, 7.5],
-        [7.5, H - 7.5],
-        [W - 7.5, H - 7.5],
+        [bo, bo],
+        [W - bo, bo],
+        [bo, H - bo],
+        [W - bo, H - bo],
       ]) {
-        doc.circle(cx, cy, 0.9, 'F');
+        doc.circle(cx, cy, dotR, 'F');
       }
     } else if (theme.id !== 'editorial') {
+      const bo = fm.borderOuter;
       doc.setDrawColor(...hexToRgb(theme.pageBorder));
       doc.setLineWidth(0.25);
-      doc.rect(8, 8, W - 16, H - 16, 'S');
+      doc.rect(bo, bo, W - bo * 2, H - bo * 2, 'S');
     }
 
     // Running top header
     doc.setFont(theme.fontFamily, 'normal');
-    doc.setFontSize(7.5);
+    doc.setFontSize(options.pageFormat === 'a6' ? 6.2 : 7.5);
     doc.setTextColor(...hexToRgb(theme.pageMuted));
-    doc.text(cleanPdfText(options.title || 'Velvet Journal').toUpperCase(), marginX, 14.5);
+    doc.text(cleanPdfText(options.title || 'Velvet Journal').toUpperCase(), hMarginX, fm.hdrTextY);
     if (headerRight) {
-      doc.text(cleanPdfText(headerRight), W - marginX, 14.5, { align: 'right' });
+      doc.text(cleanPdfText(headerRight), W - hMarginX, fm.hdrTextY, { align: 'right' });
     }
     doc.setDrawColor(...hexToRgb(theme.pageBorder));
     doc.setLineWidth(0.25);
-    doc.line(marginX, 16.5, W - marginX, 16.5);
+    doc.line(hMarginX, fm.hdrLineY, W - hMarginX, fm.hdrLineY);
   };
 
   const drawCoverEmblem = (cx: number, cy: number) => {
@@ -865,10 +1093,14 @@ export async function generateDiaryPdf(
   };
 
   let firstSheetUsed = false;
-  const openNextSheet = (headerRight = '') => {
+  const openNextSheet = (
+    headerRight = '',
+    paperOverride?: 'lined' | 'dots' | 'blank',
+    headerMarginX?: number
+  ) => {
     if (firstSheetUsed) doc.addPage();
     firstSheetUsed = true;
-    paintPaper(headerRight);
+    paintPaper(headerRight, paperOverride, headerMarginX);
   };
 
   const titleClean = cleanPdfText(options.title || 'My Velvet Journal') || 'My Velvet Journal';
@@ -881,56 +1113,59 @@ export async function generateDiaryPdf(
     doc.setFillColor(...hexToRgb(theme.coverBg));
     doc.rect(0, 0, W, H, 'F');
 
-    // Book spine shadow accent on the left edge
+    // Book spine shadow accent on the left edge (scaled cleanly for A6/A5/A4/Letter)
     if (theme.id !== 'editorial') {
+      const co = options.pageFormat === 'a6' ? 5.5 : options.pageFormat === 'a5' ? 8.0 : 10;
+      const ci = options.pageFormat === 'a6' ? 7.5 : options.pageFormat === 'a5' ? 10.8 : 13.5;
+      const tickA = options.pageFormat === 'a6' ? 2.2 : 3.5;
+      const tickB = options.pageFormat === 'a6' ? 5.0 : 8.0;
       doc.setDrawColor(...hexToRgb(theme.coverBorder));
-      doc.setLineWidth(0.6);
-      doc.rect(10, 10, W - 20, H - 20, 'S');
+      doc.setLineWidth(options.pageFormat === 'a6' ? 0.42 : 0.6);
+      doc.rect(co, co, W - co * 2, H - co * 2, 'S');
       doc.setLineWidth(0.22);
-      doc.rect(13.5, 13.5, W - 27, H - 27, 'S');
-      // Corner ornament ticks
+      doc.rect(ci, ci, W - ci * 2, H - ci * 2, 'S');
       for (const [x, y, sx, sy] of [
-        [10, 10, 1, 1],
-        [W - 10, 10, -1, 1],
-        [10, H - 10, 1, -1],
-        [W - 10, H - 10, -1, -1],
+        [co, co, 1, 1],
+        [W - co, co, -1, 1],
+        [co, H - co, 1, -1],
+        [W - co, H - co, -1, -1],
       ]) {
-        doc.line(x + sx * 3.5, y + sy * 8, x + sx * 8, y + sy * 8);
-        doc.line(x + sx * 8, y + sy * 3.5, x + sx * 8, y + sy * 8);
+        doc.line(x + sx * tickA, y + sy * tickB, x + sx * tickB, y + sy * tickB);
+        doc.line(x + sx * tickB, y + sy * tickA, x + sx * tickB, y + sy * tickB);
       }
-      // Subtle vertical spine line
       doc.setLineWidth(0.25);
-      doc.line(18, 10, 18, H - 10);
+      doc.line(fm.spineX, co, fm.spineX, H - co);
     } else {
       doc.setFillColor(...hexToRgb(theme.coverBorder));
-      doc.rect(marginX, 24, contentW, 1.4, 'F');
-      doc.rect(marginX, H - 28, contentW, 0.4, 'F');
+      doc.rect(marginX, options.pageFormat === 'a6' ? 14 : 24, contentW, 1.4, 'F');
+      doc.rect(marginX, H - (options.pageFormat === 'a6' ? 17 : 28), contentW, 0.4, 'F');
     }
 
     drawCoverEmblem(W / 2, H * 0.34);
 
     doc.setFont(theme.fontFamily, 'normal');
-    doc.setFontSize(8.5);
+    doc.setFontSize(options.pageFormat === 'a6' ? 6.5 : 8.5);
     doc.setTextColor(...hexToRgb(theme.coverSub));
     doc.text(theme.coverLabel || 'PERSONAL DIARY EDITION', W / 2, H * 0.45, { align: 'center' });
 
     doc.setFont(theme.fontFamily, 'bold');
-    doc.setFontSize(options.pageFormat === 'a5' ? 24 : 32);
+    doc.setFontSize(fm.coverTitleSize);
     doc.setTextColor(...hexToRgb(theme.coverText));
-    const titleLines = doc.splitTextToSize(titleClean, contentW - 16);
+    const titleLines = doc.splitTextToSize(titleClean, contentW - (options.pageFormat === 'a6' ? 6 : 16));
     doc.text(titleLines, W / 2, H * 0.54, { align: 'center', lineHeightFactor: 1.2 });
 
     if (subtitleClean) {
       doc.setFont(theme.fontFamily, 'italic');
-      doc.setFontSize(options.pageFormat === 'a5' ? 12 : 14);
+      doc.setFontSize(fm.coverSubSize);
       doc.setTextColor(...hexToRgb(theme.coverSub));
-      doc.text(subtitleClean, W / 2, H * 0.54 + titleLines.length * 10 + 4, { align: 'center' });
+      const subStep = options.pageFormat === 'a6' ? 7 : 10;
+      doc.text(subtitleClean, W / 2, H * 0.54 + titleLines.length * subStep + 3, { align: 'center' });
     }
 
     // Bottom cover metadata
-    const bottomY = H - 26;
+    const bottomY = H - (options.pageFormat === 'a6' ? 14 : 26);
     doc.setFont(theme.fontFamily, 'normal');
-    doc.setFontSize(9);
+    doc.setFontSize(options.pageFormat === 'a6' ? 7 : 9);
     doc.setTextColor(...hexToRgb(theme.coverSub));
     const metaParts = [
       spanLabel || new Date().getFullYear().toString(),
@@ -939,25 +1174,14 @@ export async function generateDiaryPdf(
     doc.text(metaParts.join('  |  '), W / 2, bottomY, { align: 'center' });
   }
 
-  // PAGE 2 — Journal Overview / Summary Sheet
+  // OVERVIEW & 2-PAGE FULL-FIT YEAR MOOD CALENDAR (Jan-Jun + Jul-Dec per year)
   if (options.includeSummary) {
-    openNextSheet('Overview');
-    let y = marginTop + 14;
-    doc.setFont(theme.fontFamily, 'bold');
-    doc.setFontSize(options.pageFormat === 'a5' ? 17 : 21);
-    doc.setTextColor(...hexToRgb(theme.pageText));
-    doc.text('About This Volume', marginX, y);
-    y += 6;
-    doc.setDrawColor(...hexToRgb(theme.pageAccent));
-    doc.setLineWidth(0.7);
-    doc.line(marginX, y, marginX + 26, y);
-    y += 12;
+    const isA6 = options.pageFormat === 'a6';
+    const isA5 = options.pageFormat === 'a5';
+    const ovX = fm.ovMarginX;
+    const ovW = W - ovX * 2;
+    const { years, dayMap } = buildCalendarIndex(ordered);
 
-    const totalWords = ordered.reduce((sum, e) => {
-      const w = String(e.body || '').trim();
-      return sum + (w ? w.split(/\s+/).length : 0);
-    }, 0);
-    const favCount = ordered.filter((e) => e.isFavorite).length;
     const moodCounts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
     let moodTotal = 0;
     for (const e of ordered) {
@@ -967,112 +1191,324 @@ export async function generateDiaryPdf(
       }
     }
     const tagCounts = new Map<string, number>();
-    for (const e of ordered) {
-      for (const tg of e.tags || []) {
-        tagCounts.set(tg.name, (tagCounts.get(tg.name) || 0) + 1);
+    if (options.includeTags) {
+      for (const e of ordered) {
+        for (const tg of e.tags || []) {
+          tagCounts.set(tg.name, (tagCounts.get(tg.name) || 0) + 1);
+        }
       }
     }
-    const topTags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const topTags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, isA6 ? 4 : 6);
+    const exportedLabel = `Exported privately from Velvet Journal on ${new Date().toLocaleDateString('en-US', {
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    })}`;
 
-    const cardW = (contentW - 6) / 2;
-    const cardH = 19;
-    const statCards = [
-      { label: 'Total Pages', value: String(ordered.length) },
-      { label: 'Total Words', value: totalWords.toLocaleString() },
-      { label: 'Favorite Pages', value: String(favCount) },
-      { label: 'Date Span', value: spanLabel || 'Today' },
-    ];
-    statCards.forEach((sc, i) => {
-      const cx = marginX + (i % 2) * (cardW + 6);
-      const cy = y + Math.floor(i / 2) * (cardH + 5);
-      doc.setFillColor(...hexToRgb(theme.chipBg));
-      doc.setDrawColor(...hexToRgb(theme.pageBorder));
-      doc.setLineWidth(0.2);
-      doc.roundedRect(cx, cy, cardW, cardH, 2.5, 2.5, 'FD');
-      doc.setFont(theme.fontFamily, 'bold');
-      doc.setFontSize(sc.value.length > 12 ? 9.5 : 13);
-      doc.setTextColor(...hexToRgb(theme.pageText));
-      doc.text(cleanPdfText(sc.value), cx + 5, cy + 9);
-      doc.setFont(theme.fontFamily, 'normal');
-      doc.setFontSize(7.8);
-      doc.setTextColor(...hexToRgb(theme.pageMuted));
-      doc.text(sc.label, cx + 5, cy + 14.5);
-    });
-    y += cardH * 2 + 18;
+    const drawHalfYearGrid = (
+      year: number,
+      startMonth: number,
+      topY: number,
+      bottomY: number
+    ) => {
+      const gapX = isA6 ? 2.6 : isA5 ? 3.5 : 5.0;
+      const gapY = isA6 ? 2.4 : isA5 ? 3.2 : 4.6;
+      const cols = 2;
+      const rows = 3;
+      const cardW = (ovW - gapX) / cols;
+      const availH = Math.max(40, bottomY - topY);
+      const cardH = (availH - gapY * (rows - 1)) / rows;
+      const padX = isA6 ? 1.5 : isA5 ? 2.2 : 3.2;
+      const padY = isA6 ? 0.9 : isA5 ? 1.5 : 2.2;
+      const monthHdrH = isA6 ? 3.2 : isA5 ? 4.4 : 6.0;
+      const wdHdrH = isA6 ? 2.1 : isA5 ? 2.9 : 3.9;
+      const gridH = cardH - padY * 2 - monthHdrH - wdHdrH;
+      const cellW = (cardW - padX * 2) / 7;
+      const cellH = gridH / 6;
 
-    // Mood distribution bars
-    doc.setFont(theme.fontFamily, 'bold');
-    doc.setFontSize(11);
-    doc.setTextColor(...hexToRgb(theme.pageText));
-    doc.text('Mood Snapshot', marginX, y);
-    y += 7;
-    if (moodTotal === 0) {
-      doc.setFont(theme.fontFamily, 'italic');
-      doc.setFontSize(9.5);
-      doc.setTextColor(...hexToRgb(theme.pageMuted));
-      doc.text('No moods recorded in these pages yet.', marginX, y);
-      y += 10;
-    } else {
-      for (const m of [5, 4, 3, 2, 1]) {
-        const cnt = moodCounts[m];
-        const pct = Math.round((cnt / moodTotal) * 100);
-        doc.setFont(theme.fontFamily, 'normal');
-        doc.setFontSize(9);
+      // Proportionally size date text & vector mood face so neither ever overlaps or clips
+      const faceR = Math.min(cellW * 0.24, cellH * 0.23, isA6 ? 0.98 : isA5 ? 1.48 : 2.05);
+      const dateFontPt = Math.max(4.0, Math.min(cellH * 0.85, isA6 ? 4.4 : isA5 ? 6.0 : 8.0));
+      const monthTitlePt = isA6 ? 5.6 : isA5 ? 7.8 : 10.2;
+      const wdPt = isA6 ? 4.0 : isA5 ? 5.4 : 7.0;
+
+      for (let i = 0; i < 6; i++) {
+        const mIdx = startMonth + i;
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const mx = ovX + col * (cardW + gapX);
+        const my = topY + row * (cardH + gapY);
+
+        // Month card container
+        doc.setFillColor(...hexToRgb(theme.pageBg));
+        doc.setDrawColor(...hexToRgb(theme.pageBorder));
+        doc.setLineWidth(isA6 ? 0.18 : 0.25);
+        doc.roundedRect(mx, my, cardW, cardH, isA6 ? 1.2 : 2.0, isA6 ? 1.2 : 2.0, 'FD');
+
+        // Count logged days in this month
+        const daysInMonth = new Date(year, mIdx + 1, 0).getDate();
+        let loggedDays = 0;
+        for (let d = 1; d <= daysInMonth; d++) {
+          const key = `${year}-${String(mIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          if (dayMap.has(key)) loggedDays += 1;
+        }
+
+        // Month header band & divider
+        const hdrBaseY = my + padY + monthHdrH * 0.68;
+        doc.setFont(theme.fontFamily, 'bold');
+        doc.setFontSize(monthTitlePt);
         doc.setTextColor(...hexToRgb(theme.pageText));
-        doc.text(MOOD_META[m].label, marginX, y + 3);
-        const barX = marginX + 20;
-        const barW = contentW - 36;
-        doc.setFillColor(...hexToRgb(theme.chipBg));
-        doc.roundedRect(barX, y, barW, 3.8, 1.8, 1.8, 'F');
-        if (pct > 0) {
-          doc.setFillColor(...hexToRgb(MOOD_META[m].color));
-          doc.roundedRect(barX, y, Math.max(2.2, (pct / 100) * barW), 3.8, 1.8, 1.8, 'F');
-        }
-        doc.setTextColor(...hexToRgb(theme.pageMuted));
-        doc.setFontSize(8.2);
-        doc.text(`${pct}%`, W - marginX, y + 3, { align: 'right' });
-        y += 8;
-      }
-      y += 6;
-    }
+        doc.text(CAL_MONTHS[mIdx], mx + padX, hdrBaseY);
 
-    if (topTags.length > 0) {
-      doc.setFont(theme.fontFamily, 'bold');
-      doc.setFontSize(11);
-      doc.setTextColor(...hexToRgb(theme.pageText));
-      doc.text('Favorite Themes & Tags', marginX, y);
-      y += 7;
-      let tx = marginX;
-      for (const [name, cnt] of topTags) {
-        const label = `${cleanPdfText(name)} (${cnt})`;
         doc.setFont(theme.fontFamily, 'normal');
-        doc.setFontSize(8.5);
-        const tw = doc.getTextWidth(label) + 7;
-        if (tx + tw > W - marginX) {
-          tx = marginX;
-          y += 8;
-        }
-        doc.setFillColor(...hexToRgb(theme.chipBg));
-        doc.roundedRect(tx, y - 4, tw, 6, 2, 2, 'F');
-        doc.setTextColor(...hexToRgb(theme.chipText));
-        doc.text(label, tx + 3.5, y);
-        tx += tw + 3;
-      }
-    }
+        doc.setFontSize(Math.max(4.0, monthTitlePt - 1.6));
+        doc.setTextColor(...hexToRgb(loggedDays > 0 ? theme.pageAccent : theme.pageMuted));
+        doc.text(loggedDays > 0 ? `${loggedDays}d` : '-', mx + cardW - padX, hdrBaseY, { align: 'right' });
 
-    doc.setFont(theme.fontFamily, 'italic');
-    doc.setFontSize(8.5);
-    doc.setTextColor(...hexToRgb(theme.pageMuted));
-    doc.text(
-      `Exported privately from Velvet Journal on ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`,
-      W / 2,
-      H - 20,
-      { align: 'center' }
-    );
+        doc.setDrawColor(...hexToRgb(theme.pageLine));
+        doc.setLineWidth(0.18);
+        doc.line(mx + padX, my + padY + monthHdrH, mx + cardW - padX, my + padY + monthHdrH);
+
+        // Weekday labels row
+        const wdY = my + padY + monthHdrH + wdHdrH * 0.72;
+        doc.setFont(theme.fontFamily, 'bold');
+        doc.setFontSize(wdPt);
+        doc.setTextColor(...hexToRgb(theme.pageMuted));
+        for (let w = 0; w < 7; w++) {
+          doc.text(CAL_WEEKDAYS[w], mx + padX + (w + 0.5) * cellW, wdY, { align: 'center' });
+        }
+
+        // Day cells with date number on top + chosen mood icon directly underneath
+        const firstDay = new Date(year, mIdx, 1).getDay();
+        const gridTop = my + padY + monthHdrH + wdHdrH;
+        for (let d = 1; d <= daysInMonth; d++) {
+          const slot = firstDay + d - 1;
+          const dc = slot % 7;
+          const dr = Math.floor(slot / 7);
+          const cx = mx + padX + (dc + 0.5) * cellW;
+          const cellTop = gridTop + dr * cellH;
+          const key = `${year}-${String(mIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          const info = dayMap.get(key);
+
+          // Highlight favorite logged days subtly
+          if (info?.isFavorite) {
+            doc.setFillColor(...hexToRgb(theme.chipBg));
+            doc.roundedRect(
+              mx + padX + dc * cellW + 0.25,
+              cellTop + 0.12,
+              cellW - 0.5,
+              cellH - 0.24,
+              0.7,
+              0.7,
+              'F'
+            );
+          }
+
+          const dateY = cellTop + Math.min(cellH * 0.42, dateFontPt * 0.352 + (isA6 ? 0.15 : 0.35));
+          doc.setFont(theme.fontFamily, info ? 'bold' : 'normal');
+          doc.setFontSize(dateFontPt);
+          doc.setTextColor(...hexToRgb(info ? theme.pageText : theme.pageMuted));
+          doc.text(String(d), cx, dateY, { align: 'center' });
+
+          const iconY = Math.min(cellTop + cellH - faceR - 0.18, dateY + faceR + (isA6 ? 0.28 : 0.55));
+          if (info && info.mood && MOOD_META[info.mood]) {
+            drawVectorMoodFace(doc, cx, iconY, faceR, info.mood);
+          } else if (info) {
+            // Logged page without a chosen mood: subtle hollow accent ring
+            doc.setDrawColor(...hexToRgb(theme.pageAccent));
+            doc.setLineWidth(Math.max(0.15, faceR * 0.18));
+            doc.circle(cx, iconY, faceR * 0.65, 'S');
+          } else {
+            // Unlogged day: whisper-quiet placeholder dot
+            doc.setFillColor(...hexToRgb(theme.pageLine));
+            doc.circle(cx, iconY, Math.max(0.16, faceR * 0.16), 'F');
+          }
+        }
+      }
+    };
+
+    const drawMoodLegend = (rightX: number, baseY: number) => {
+      const lr = isA6 ? 0.95 : isA5 ? 1.25 : 1.55;
+      const lFont = isA6 ? 4.6 : isA5 ? 6.0 : 7.2;
+      doc.setFont(theme.fontFamily, 'normal');
+      doc.setFontSize(lFont);
+      const items = [5, 4, 3, 2, 1].map((m) => ({ m, label: MOOD_META[m].label }));
+      const gap = isA6 ? 1.8 : isA5 ? 2.6 : 3.4;
+      const totalW = items.reduce((sum, it) => sum + lr * 2 + 1.0 + doc.getTextWidth(it.label), 0) + gap * (items.length - 1);
+      let lx = rightX - totalW;
+      for (const it of items) {
+        drawVectorMoodFace(doc, lx + lr, baseY - lr * 0.38, lr, it.m);
+        doc.setTextColor(...hexToRgb(theme.pageMuted));
+        doc.text(it.label, lx + lr * 2 + 0.9, baseY);
+        lx += lr * 2 + 1.0 + doc.getTextWidth(it.label) + gap;
+      }
+    };
+
+    years.forEach((year, yIdx) => {
+      // SHEET A: Jan - Jun (First year includes About This Volume + Mood Snapshot chart + optional tag chips!)
+      const isFirstOverview = yIdx === 0;
+      openNextSheet(isFirstOverview ? 'Overview' : `${year} Calendar`, 'blank', ovX);
+      let y = fm.ovStartY;
+
+      if (isFirstOverview) {
+        // Title row + subtle total pages pill (no Total Words / Favorite Pages / Date Span cards)
+        const titlePt = isA6 ? 10.5 : isA5 ? 15 : 19;
+        doc.setFont(theme.fontFamily, 'bold');
+        doc.setFontSize(titlePt);
+        doc.setTextColor(...hexToRgb(theme.pageText));
+        doc.text('About This Volume', ovX, y);
+
+        const pillLabel = `${ordered.length} ${ordered.length === 1 ? 'Page' : 'Pages'}`;
+        doc.setFont(theme.fontFamily, 'bold');
+        doc.setFontSize(isA6 ? 5.2 : isA5 ? 7.0 : 8.2);
+        const pillW = doc.getTextWidth(pillLabel) + (isA6 ? 4.5 : 7);
+        const pillH = isA6 ? 3.8 : isA5 ? 5.2 : 6.2;
+        doc.setFillColor(...hexToRgb(theme.chipBg));
+        doc.setDrawColor(...hexToRgb(theme.pageBorder));
+        doc.setLineWidth(0.2);
+        doc.roundedRect(W - ovX - pillW, y - pillH * 0.78, pillW, pillH, pillH / 2, pillH / 2, 'FD');
+        doc.setTextColor(...hexToRgb(theme.chipText));
+        doc.text(pillLabel, W - ovX - pillW / 2, y - pillH * 0.08, { align: 'center' });
+
+        y += isA6 ? 1.8 : 2.8;
+        doc.setDrawColor(...hexToRgb(theme.pageAccent));
+        doc.setLineWidth(isA6 ? 0.45 : 0.65);
+        doc.line(ovX, y, ovX + (isA6 ? 12 : 22), y);
+        y += isA6 ? 3.2 : isA5 ? 4.8 : 6.4;
+
+        // Mood Snapshot Horizontal Bar Chart (matches user's screenshot with clean unlined backdrop)
+        doc.setFont(theme.fontFamily, 'bold');
+        doc.setFontSize(isA6 ? 6.4 : isA5 ? 8.8 : 11);
+        doc.setTextColor(...hexToRgb(theme.pageText));
+        doc.text('Mood Snapshot', ovX, y);
+        if (moodTotal === 0) {
+          doc.setFont(theme.fontFamily, 'italic');
+          doc.setFontSize(isA6 ? 5.0 : isA5 ? 6.8 : 8.2);
+          doc.setTextColor(...hexToRgb(theme.pageMuted));
+          doc.text('No moods recorded yet', W - ovX, y, { align: 'right' });
+        }
+        y += isA6 ? 2.6 : isA5 ? 3.8 : 5.2;
+
+        const barPitch = isA6 ? 3.25 : isA5 ? 4.8 : 6.8;
+        const barH = isA6 ? 1.85 : isA5 ? 2.7 : 3.8;
+        const iconR = isA6 ? 0.85 : isA5 ? 1.15 : 1.55;
+        const labelX = ovX + iconR * 2 + (isA6 ? 1.4 : 2.2);
+        const barX = ovX + (isA6 ? 14 : isA5 ? 19 : 24);
+        const pctW = isA6 ? 8.5 : isA5 ? 12 : 14;
+        const barW = ovW - (barX - ovX) - pctW;
+
+        for (const m of [5, 4, 3, 2, 1]) {
+          const cnt = moodCounts[m];
+          const pct = moodTotal > 0 ? Math.round((cnt / moodTotal) * 100) : 0;
+          const barMidY = y + barH / 2;
+
+          drawVectorMoodFace(doc, ovX + iconR, barMidY, iconR, m);
+
+          doc.setFont(theme.fontFamily, 'normal');
+          doc.setFontSize(isA6 ? 5.1 : isA5 ? 7.0 : 8.8);
+          doc.setTextColor(...hexToRgb(theme.pageText));
+          doc.text(MOOD_META[m].label, labelX, barMidY + (isA6 ? 0.65 : 0.95));
+
+          doc.setFillColor(...hexToRgb(theme.chipBg));
+          doc.roundedRect(barX, y, barW, barH, barH / 2, barH / 2, 'F');
+          if (pct > 0) {
+            doc.setFillColor(...hexToRgb(MOOD_META[m].color));
+            doc.roundedRect(barX, y, Math.max(barH, (pct / 100) * barW), barH, barH / 2, barH / 2, 'F');
+          }
+
+          doc.setFontSize(isA6 ? 4.9 : isA5 ? 6.6 : 8.2);
+          doc.setTextColor(...hexToRgb(theme.pageMuted));
+          doc.text(`${pct}%`, W - ovX, barMidY + (isA6 ? 0.62 : 0.92), { align: 'right' });
+
+          y += barPitch;
+        }
+        y += isA6 ? 1.0 : 2.0;
+
+        // Compact single-row tags strip when tags exist
+        if (topTags.length > 0) {
+          let tx = ovX;
+          doc.setFont(theme.fontFamily, 'normal');
+          doc.setFontSize(isA6 ? 4.6 : isA5 ? 6.4 : 7.6);
+          const tH = isA6 ? 3.2 : isA5 ? 4.4 : 5.2;
+          for (const [name, cnt] of topTags) {
+            const label = `${cleanPdfText(name)} (${cnt})`;
+            const tw = doc.getTextWidth(label) + (isA6 ? 3.2 : 5);
+            if (tx + tw > W - ovX) break; // keep to one clean row so the calendar always fits comfortably
+            doc.setFillColor(...hexToRgb(theme.chipBg));
+            doc.roundedRect(tx, y, tw, tH, tH / 2, tH / 2, 'F');
+            doc.setTextColor(...hexToRgb(theme.chipText));
+            doc.text(label, tx + (isA6 ? 1.6 : 2.5), y + tH * 0.68);
+            tx += tw + (isA6 ? 1.4 : 2.2);
+          }
+          y += tH + (isA6 ? 2.0 : 3.2);
+        } else {
+          y += isA6 ? 0.8 : 1.6;
+        }
+
+        // Half-year section header above Jan-Jun calendar
+        doc.setFont(theme.fontFamily, 'bold');
+        doc.setFontSize(isA6 ? 6.0 : isA5 ? 8.4 : 10.2);
+        doc.setTextColor(...hexToRgb(theme.pageText));
+        doc.text(`${year} Year Calendar  -  Jan to Jun`, ovX, y + (isA6 ? 1.6 : 2.2));
+        doc.setFont(theme.fontFamily, 'italic');
+        doc.setFontSize(isA6 ? 4.5 : isA5 ? 6.0 : 7.4);
+        doc.setTextColor(...hexToRgb(theme.pageMuted));
+        doc.text('Mood shown under each date', W - ovX, y + (isA6 ? 1.6 : 2.2), { align: 'right' });
+        y += isA6 ? 3.2 : isA5 ? 4.6 : 5.8;
+      } else {
+        // Extra year Sheet A header
+        doc.setFont(theme.fontFamily, 'bold');
+        doc.setFontSize(isA6 ? 10 : isA5 ? 14 : 17.5);
+        doc.setTextColor(...hexToRgb(theme.pageText));
+        doc.text(`${year} Calendar  -  Jan to Jun`, ovX, y);
+        drawMoodLegend(W - ovX, y);
+        y += isA6 ? 1.8 : 2.8;
+        doc.setDrawColor(...hexToRgb(theme.pageAccent));
+        doc.setLineWidth(isA6 ? 0.45 : 0.6);
+        doc.line(ovX, y, ovX + (isA6 ? 12 : 20), y);
+        y += isA6 ? 3.2 : isA5 ? 4.6 : 6.0;
+      }
+
+      drawHalfYearGrid(year, 0, y, fm.ovBottomLimit);
+
+      doc.setFont(theme.fontFamily, 'italic');
+      doc.setFontSize(isA6 ? 4.8 : isA5 ? 6.8 : 8.0);
+      doc.setTextColor(...hexToRgb(theme.pageMuted));
+      doc.text(isA6 ? `${year}  -  Page 1 of 2` : exportedLabel, W / 2, fm.footerNoteY, { align: 'center' });
+
+      // SHEET B: Full-page Jul - Dec calendar
+      openNextSheet(`${year} Calendar`, 'blank', ovX);
+      let y2 = fm.ovStartY;
+      doc.setFont(theme.fontFamily, 'bold');
+      doc.setFontSize(isA6 ? 10 : isA5 ? 14 : 17.5);
+      doc.setTextColor(...hexToRgb(theme.pageText));
+      doc.text(`${year} Calendar  -  Jul to Dec`, ovX, y2);
+      if (!isA6) {
+        drawMoodLegend(W - ovX, y2);
+      }
+      y2 += isA6 ? 1.8 : 2.8;
+      doc.setDrawColor(...hexToRgb(theme.pageAccent));
+      doc.setLineWidth(isA6 ? 0.45 : 0.6);
+      doc.line(ovX, y2, ovX + (isA6 ? 12 : 20), y2);
+      if (isA6) {
+        y2 += 4.2;
+        drawMoodLegend(W - ovX, y2);
+        y2 += 2.2;
+      } else {
+        y2 += isA5 ? 4.8 : 6.2;
+      }
+
+      drawHalfYearGrid(year, 6, y2, fm.ovBottomLimit);
+
+      doc.setFont(theme.fontFamily, 'italic');
+      doc.setFontSize(isA6 ? 4.8 : isA5 ? 6.8 : 8.0);
+      doc.setTextColor(...hexToRgb(theme.pageMuted));
+      doc.text(exportedLabel, W / 2, fm.footerNoteY, { align: 'center' });
+    });
   }
 
   // DIARY CONTENT PAGES
-  const baseBodySize = options.pageFormat === 'a5' ? 10 : 11;
+  const baseBodySize = fm.baseBodySize;
   const lineH = baseBodySize * 0.52;
   let y = marginTop + 4;
   let pageHasStarted = false;
@@ -1126,12 +1562,12 @@ export async function generateDiaryPdf(
       // Entry Title
       const titleText = cleanPdfText(entry.title || 'Untitled page');
       doc.setFont(theme.fontFamily, 'bold');
-      doc.setFontSize(options.pageFormat === 'a5' ? 14 : 16.5);
+      doc.setFontSize(fm.entryTitleSize);
       doc.setTextColor(...hexToRgb(theme.pageText));
       const tLines = doc.splitTextToSize(titleText, contentW);
-      ensureSpace(tLines.length * 6.5, headerLabel);
+      ensureSpace(tLines.length * (options.pageFormat === 'a6' ? 5.2 : 6.5), headerLabel);
       doc.text(tLines, marginX, y);
-      y += tLines.length * (options.pageFormat === 'a5' ? 6 : 7) + 1;
+      y += tLines.length * (options.pageFormat === 'a6' ? 5.0 : options.pageFormat === 'a5' ? 6 : 7) + 1;
 
       // Mood, Weather & Tag pills
       const pills: string[] = [];
@@ -1280,11 +1716,11 @@ export async function generateDiaryPdf(
     for (let p = startPage; p <= totalPages; p++) {
       doc.setPage(p);
       doc.setFont(theme.fontFamily, 'normal');
-      doc.setFontSize(8);
+      doc.setFontSize(options.pageFormat === 'a6' ? 6.2 : 8);
       doc.setTextColor(...hexToRgb(theme.pageMuted));
       const num = options.includeCover ? p - 1 : p;
       const denom = options.includeCover ? totalPages - 1 : totalPages;
-      doc.text(`${num} / ${denom}`, W / 2, H - 10.5, { align: 'center' });
+      doc.text(`${num} / ${denom}`, W / 2, fm.pageNumY, { align: 'center' });
     }
   }
 
@@ -1333,7 +1769,7 @@ export function openPrintableDiaryEdition(entries: Entry[], options: DiaryPdfOpt
   const coverHtml = options.includeCover
     ? `<section class="cover">
         <div class="cover-inner">
-          <div class="kicker">PERSONAL DIARY EDITION</div>
+          <div class="kicker">${esc(theme.coverLabel || 'PERSONAL DIARY EDITION')}</div>
           <h1>${esc(options.title || 'My Velvet Journal')}</h1>
           ${options.subtitle ? `<p class="sub">${esc(options.subtitle)}</p>` : ''}
           <div class="cover-meta">${esc(spanLabel || String(new Date().getFullYear()))} • ${ordered.length} ${ordered.length === 1 ? 'Page' : 'Pages'}</div>
@@ -1341,6 +1777,134 @@ export function openPrintableDiaryEdition(entries: Entry[], options: DiaryPdfOpt
       </section>`
     : '';
 
+  // 2-page full-fit Mood Snapshot + Year Calendar with REAL Unicode emojis for Print Edition
+  let overviewHtml = '';
+  if (options.includeSummary) {
+    const { years, dayMap } = buildCalendarIndex(ordered);
+    const moodCounts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    let moodTotal = 0;
+    for (const e of ordered) {
+      if (e.mood && e.mood >= 1 && e.mood <= 5) {
+        moodCounts[Math.round(e.mood)] += 1;
+        moodTotal += 1;
+      }
+    }
+    const tagCounts = new Map<string, number>();
+    if (options.includeTags) {
+      for (const e of ordered) {
+        for (const tg of e.tags || []) {
+          tagCounts.set(tg.name, (tagCounts.get(tg.name) || 0) + 1);
+        }
+      }
+    }
+    const topTags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+    const moodBarsHtml = [5, 4, 3, 2, 1]
+      .map((m) => {
+        const pct = moodTotal > 0 ? Math.round((moodCounts[m] / moodTotal) * 100) : 0;
+        return `<div class="mood-row">
+          <span class="mood-emoji">${MOOD_EMOJIS[m]}</span>
+          <span class="mood-name">${esc(MOOD_META[m].label)}</span>
+          <div class="mood-track"><div class="mood-fill" style="width:${pct}%;background:${MOOD_META[m].color};"></div></div>
+          <span class="mood-pct">${pct}%</span>
+        </div>`;
+      })
+      .join('');
+
+    const legendHtml = [5, 4, 3, 2, 1]
+      .map((m) => `<span class="leg-item">${MOOD_EMOJIS[m]} ${esc(MOOD_META[m].label)}</span>`)
+      .join('');
+
+    const buildHalfGrid = (year: number, startMonth: number) => {
+      let cards = '';
+      for (let i = 0; i < 6; i++) {
+        const mIdx = startMonth + i;
+        const firstDay = new Date(year, mIdx, 1).getDay();
+        const daysInMonth = new Date(year, mIdx + 1, 0).getDate();
+        let loggedDays = 0;
+        const blanks = '<div></div>'.repeat(firstDay);
+        let dayCells = '';
+        for (let d = 1; d <= daysInMonth; d++) {
+          const key = `${year}-${String(mIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          const info = dayMap.get(key);
+          if (info) loggedDays += 1;
+          const mark =
+            info && info.mood && MOOD_EMOJIS[info.mood]
+              ? `<span class="cal-emoji">${MOOD_EMOJIS[info.mood]}</span>`
+              : info
+              ? `<span class="cal-ring"></span>`
+              : `<span class="cal-dot"></span>`;
+          dayCells += `<div class="cal-cell${info?.isFavorite ? ' fav' : ''}${info ? ' logged' : ''}">
+            <span class="cal-num">${d}</span>${mark}
+          </div>`;
+        }
+        const wd = CAL_WEEKDAYS.map((w) => `<div class="cal-wd">${w}</div>`).join('');
+        cards += `<div class="cal-card">
+          <div class="cal-card-head"><strong>${CAL_MONTHS[mIdx]}</strong><span>${loggedDays > 0 ? `${loggedDays}d` : '—'}</span></div>
+          <div class="cal-grid">${wd}${blanks}${dayCells}</div>
+        </div>`;
+      }
+      return `<div class="cal-half-grid">${cards}</div>`;
+    };
+
+    const tagsHtml = topTags.length
+      ? `<div class="pills" style="margin:6px 0 8px;">${topTags
+          .map(([n, c]) => `<span class="pill">${esc(n)} (${c})</span>`)
+          .join('')}</div>`
+      : '';
+
+    const isA6 = options.pageFormat === 'a6';
+    const exportedStr = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    overviewHtml = years
+      .map((year, yIdx) => {
+        const sheetA =
+          yIdx === 0
+            ? `<section class="sheet ov-sheet${options.includeCover ? ' break-before' : ''}">
+                <div class="ov-top-row">
+                  <div>
+                    <h2 class="ov-title">About This Volume</h2>
+                    <div class="accent-bar" style="margin:4px 0 0;"></div>
+                  </div>
+                  <span class="pill">${ordered.length} ${ordered.length === 1 ? 'Page' : 'Pages'}</span>
+                </div>
+                <div class="mood-box">
+                  <div class="mood-box-title">Mood Snapshot${moodTotal === 0 ? ' <span class="muted-italic">No moods yet</span>' : ''}</div>
+                  ${moodBarsHtml}
+                </div>
+                ${tagsHtml}
+                <div class="cal-sec-head"><strong>${year} Year Calendar — Jan to Jun</strong><span>Mood shown under each date</span></div>
+                ${buildHalfGrid(year, 0)}
+                <div class="ov-footer">Exported privately from Velvet Journal on ${esc(exportedStr)}</div>
+              </section>`
+            : `<section class="sheet ov-sheet break-before">
+                <div class="ov-top-row">
+                  <div>
+                    <h2 class="ov-title">${year} Calendar — Jan to Jun</h2>
+                    <div class="accent-bar" style="margin:4px 0 0;"></div>
+                  </div>
+                  <div class="leg-row">${legendHtml}</div>
+                </div>
+                ${buildHalfGrid(year, 0)}
+                <div class="ov-footer">${year} • Page 1 of 2</div>
+              </section>`;
+        const sheetB = `<section class="sheet ov-sheet break-before">
+          <div class="ov-top-row">
+            <div>
+              <h2 class="ov-title">${year} Calendar — Jul to Dec</h2>
+              <div class="accent-bar" style="margin:4px 0 0;"></div>
+            </div>
+            <div class="leg-row">${legendHtml}</div>
+          </div>
+          ${buildHalfGrid(year, 6)}
+          <div class="ov-footer">${isA6 ? `${year} • Page 2 of 2` : `Exported privately from Velvet Journal on ${esc(exportedStr)}`}</div>
+        </section>`;
+        return sheetA + sheetB;
+      })
+      .join('');
+  }
+
+  const isA6Print = options.pageFormat === 'a6';
+  const isA5Print = options.pageFormat === 'a5';
   const win = window.open('', '_blank', 'width=860,height=720');
   if (!win) {
     throw new Error('Popup blocked — allow popups to open the printable diary edition.');
@@ -1348,22 +1912,53 @@ export function openPrintableDiaryEdition(entries: Entry[], options: DiaryPdfOpt
   win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(options.title || 'Velvet Journal')}</title>
     <style>
       @page { size: ${options.pageFormat.toUpperCase()} portrait; margin: 0; }
+      * { box-sizing: border-box; }
       body { margin: 0; background: #222; font-family: ${fontCss}; color: ${theme.pageText}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      .cover { width: 100%; min-height: 100vh; background: ${theme.coverBg}; color: ${theme.coverText}; display: flex; align-items: center; justify-content: center; page-break-after: always; padding: 36px; box-sizing: border-box; text-align: center; }
-      .cover-inner { border: 2px solid ${theme.coverBorder}; padding: 60px 36px; width: 100%; max-width: 560px; }
-      .kicker { letter-spacing: 0.16em; font-size: 11px; color: ${theme.coverSub}; margin-bottom: 18px; }
-      .cover h1 { font-size: 32px; margin: 0 0 10px; }
-      .cover .sub { font-style: italic; color: ${theme.coverSub}; margin: 0 0 36px; }
-      .cover-meta { font-size: 12px; color: ${theme.coverSub}; }
-      .sheet { background: ${theme.pageBg}; padding: 34px 40px; min-height: 100vh; box-sizing: border-box; }
+      .cover { width: 100%; height: 100vh; background: ${theme.coverBg}; color: ${theme.coverText}; display: flex; align-items: center; justify-content: center; page-break-after: always; padding: ${isA6Print ? '18px' : '36px'}; text-align: center; }
+      .cover-inner { border: 2px solid ${theme.coverBorder}; padding: ${isA6Print ? '28px 18px' : '60px 36px'}; width: 100%; max-width: 560px; }
+      .kicker { letter-spacing: 0.16em; font-size: ${isA6Print ? '9px' : '11px'}; color: ${theme.coverSub}; margin-bottom: ${isA6Print ? '10px' : '18px'}; }
+      .cover h1 { font-size: ${isA6Print ? '20px' : '32px'}; margin: 0 0 10px; }
+      .cover .sub { font-style: italic; color: ${theme.coverSub}; margin: 0 0 ${isA6Print ? '20px' : '36px'}; font-size: ${isA6Print ? '11px' : '14px'}; }
+      .cover-meta { font-size: ${isA6Print ? '10px' : '12px'}; color: ${theme.coverSub}; }
+      .sheet { background: ${theme.pageBg}; padding: ${isA6Print ? '14px 16px' : isA5Print ? '24px 28px' : '34px 40px'}; min-height: 100vh; }
+      .ov-sheet { height: 100vh; display: flex; flex-direction: column; gap: ${isA6Print ? '6px' : isA5Print ? '10px' : '14px'}; overflow: hidden; }
       .break-before { page-break-before: always; }
+      .ov-top-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+      .ov-title { font-size: ${isA6Print ? '13px' : isA5Print ? '18px' : '22px'}; margin: 0; }
+      .mood-box { display: flex; flex-direction: column; gap: ${isA6Print ? '2px' : '5px'}; }
+      .mood-box-title { font-size: ${isA6Print ? '9px' : '11px'}; font-weight: 700; margin-bottom: 2px; display: flex; justify-content: space-between; }
+      .muted-italic { font-weight: 400; font-style: italic; color: ${theme.pageMuted}; }
+      .mood-row { display: flex; align-items: center; gap: ${isA6Print ? '4px' : '8px'}; font-size: ${isA6Print ? '8px' : isA5Print ? '10px' : '11.5px'}; }
+      .mood-emoji { width: ${isA6Print ? '11px' : '16px'}; text-align: center; }
+      .mood-name { width: ${isA6Print ? '28px' : '42px'}; }
+      .mood-track { flex: 1; height: ${isA6Print ? '5px' : isA5Print ? '8px' : '10px'}; border-radius: 99px; background: ${theme.chipBg}; overflow: hidden; }
+      .mood-fill { height: 100%; border-radius: 99px; }
+      .mood-pct { width: ${isA6Print ? '22px' : '34px'}; text-align: right; color: ${theme.pageMuted}; }
+      .leg-row { display: flex; flex-wrap: wrap; gap: ${isA6Print ? '5px' : '10px'}; font-size: ${isA6Print ? '7.5px' : '10px'}; color: ${theme.pageMuted}; }
+      .leg-item { white-space: nowrap; }
+      .cal-sec-head { display: flex; justify-content: space-between; align-items: baseline; font-size: ${isA6Print ? '8.5px' : '11px'}; color: ${theme.pageText}; }
+      .cal-sec-head span { font-size: ${isA6Print ? '7.5px' : '9.5px'}; font-style: italic; color: ${theme.pageMuted}; }
+      .cal-half-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, 1fr); gap: ${isA6Print ? '5px' : isA5Print ? '8px' : '12px'}; }
+      .cal-card { border: 1px solid ${theme.pageBorder}; border-radius: ${isA6Print ? '4px' : '8px'}; padding: ${isA6Print ? '3px 4px' : isA5Print ? '6px 8px' : '10px 12px'}; display: flex; flex-direction: column; min-height: 0; }
+      .cal-card-head { display: flex; justify-content: space-between; font-size: ${isA6Print ? '7.5px' : isA5Print ? '10px' : '12px'}; padding-bottom: 2px; border-bottom: 1px solid ${theme.pageLine}; margin-bottom: 2px; }
+      .cal-card-head span { color: ${theme.pageAccent}; font-size: ${isA6Print ? '6.5px' : '9px'}; }
+      .cal-grid { flex: 1; display: grid; grid-template-columns: repeat(7, 1fr); grid-template-rows: auto repeat(6, 1fr); align-items: center; text-align: center; }
+      .cal-wd { font-size: ${isA6Print ? '6px' : isA5Print ? '7.5px' : '9px'}; font-weight: 700; color: ${theme.pageMuted}; }
+      .cal-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 4px; height: 100%; }
+      .cal-cell.fav { background: ${theme.chipBg}; }
+      .cal-num { font-size: ${isA6Print ? '6px' : isA5Print ? '8px' : '10px'}; line-height: 1.05; color: ${theme.pageMuted}; }
+      .cal-cell.logged .cal-num { font-weight: 700; color: ${theme.pageText}; }
+      .cal-emoji { font-size: ${isA6Print ? '6.5px' : isA5Print ? '10px' : '13px'}; line-height: 1.05; }
+      .cal-ring { width: ${isA6Print ? '4px' : '7px'}; height: ${isA6Print ? '4px' : '7px'}; border-radius: 50%; border: 1px solid ${theme.pageAccent}; display: inline-block; margin-top: 1px; }
+      .cal-dot { width: 2px; height: 2px; border-radius: 50%; background: ${theme.pageLine}; display: inline-block; margin-top: 2px; }
+      .ov-footer { font-size: ${isA6Print ? '7px' : '9.5px'}; font-style: italic; color: ${theme.pageMuted}; text-align: center; }
       .meta { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: ${theme.pageAccent}; margin-bottom: 8px; }
       h2 { font-size: 21px; margin: 0 0 8px; }
       .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-      .pill { background: ${theme.chipBg}; color: ${theme.chipText}; padding: 3px 9px; border-radius: 99px; font-size: 11px; }
+      .pill { background: ${theme.chipBg}; color: ${theme.chipText}; padding: 3px 9px; border-radius: 99px; font-size: ${isA6Print ? '8px' : '11px'}; }
       .accent-bar { width: 48px; height: 2px; background: ${theme.pageAccent}; margin: 10px 0 16px; }
       .body { font-size: 13px; line-height: 1.7; white-space: normal; }
-    </style></head><body>${coverHtml}${pagesHtml}</body></html>`);
+    </style></head><body>${coverHtml}${overviewHtml}${pagesHtml}</body></html>`);
   win.document.close();
   win.focus();
   window.setTimeout(() => win.print(), 250);

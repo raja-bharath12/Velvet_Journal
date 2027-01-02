@@ -3434,7 +3434,37 @@ body {
   filter: brightness(1.12);
 }
 
-/* Make focus ring clean on keyboard-navigable entry cards */
+/* Live Mood Charts badge & empty state */
+.live-chart-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #16a34a;
+  background: rgba(22, 163, 74, 0.14);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.live-chart-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+}
+
+.chart-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px 12px;
+  flex: 1;
+}
 .entry-card:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

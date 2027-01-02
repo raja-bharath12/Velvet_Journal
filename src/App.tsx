@@ -719,7 +719,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!user || !settings || user.isLocked) return;
     void loadStats();
-  }, [user?.id, user?.isLocked, loadStats]);
+  }, [user?.id, user?.isLocked, activeView, loadStats]);
+
+  // Keep charts & stats fresh when returning to this tab
+  useEffect(() => {
+    if (!user || !settings || user.isLocked) return;
+    const onFocus = () => {
+      if (activeView === 'explore') void loadStats();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [user?.id, user?.isLocked, activeView, loadStats]);
 
   useEffect(() => {
     if (!user || !settings || user.isLocked) return;
@@ -787,6 +797,7 @@ export const App: React.FC = () => {
     setEntries((prev) => prev.filter((e) => e.id !== id));
     setAllEntriesForCal((prev) => prev.filter((e) => e.id !== id));
     if (selectedEntryId === id) setSelectedEntryId(null);
+    void loadStats();
   };
 
   const handleEntryDeleted = (entry: Entry, permanent: boolean) => {

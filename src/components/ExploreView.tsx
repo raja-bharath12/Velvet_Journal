@@ -381,7 +381,18 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           {/* 100% Unlocked Mood Analytics */}
           {settings.trackMood && (
             <div>
-              <h3 className="explore-sub-title">Mood</h3>
+              <div className="explore-section-header" style={{ marginBottom: 10 }}>
+                <h3 className="explore-sub-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  Mood
+                  <span className="live-chart-pill" title="Updates automatically when you add, change, lock, or delete moods">
+                    <span className="live-chart-dot" aria-hidden="true" />
+                    Live
+                  </span>
+                </h3>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  {stats?.moodTotal ?? 0} mood{(stats?.moodTotal ?? 0) === 1 ? '' : 's'} in {stats?.period.label || period}
+                </span>
+              </div>
               <div className="mood-charts-grid">
                 <div className="chart-card">
                   <div>
@@ -389,9 +400,27 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     <p className="chart-card-sub">Track your mood over time</p>
                   </div>
                   {trendChart.coords.length === 0 ? (
-                    <p className="settings-desc" style={{ padding: '38px 0', textAlign: 'center' }}>
-                      Add a mood to a page in this period to see your trend line.
-                    </p>
+                    <div className="chart-empty-box">
+                      <p className="settings-desc" style={{ margin: 0, textAlign: 'center' }}>
+                        No unlocked moods recorded in <strong>{stats?.period.label || 'this period'}</strong>.
+                      </p>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                        {period === 'month' && (
+                          <button type="button" className="btn btn-sm" onClick={() => stepPeriod(-1)}>
+                            Previous month
+                          </button>
+                        )}
+                        {period !== 'all' && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            onClick={() => onChangePeriod('all', year, month)}
+                          >
+                            View all time
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   ) : (
                     <div style={{ position: 'relative' }}>
                       <svg viewBox={`0 0 ${trendChart.w} ${trendChart.h}`} style={{ width: '100%', height: 'auto', display: 'block' }}>
@@ -410,14 +439,43 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                             </g>
                           );
                         })}
-                        {trendChart.areaD && <path d={trendChart.areaD} fill="url(#moodAreaGrad)" />}
-                        {trendChart.lineD && <path d={trendChart.lineD} fill="none" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />}
+                        {trendChart.coords.length > 1 && trendChart.areaD && (
+                          <path d={trendChart.areaD} fill="url(#moodAreaGrad)" />
+                        )}
+                        {trendChart.coords.length > 1 && trendChart.lineD && (
+                          <path d={trendChart.lineD} fill="none" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+                        )}
                         {trendChart.coords.map((c) => (
-                          <g key={c.date} style={{ cursor: 'pointer' }} onMouseEnter={() => setHoverPoint({ label: c.label, mood: c.mood, date: c.date })} onMouseLeave={() => setHoverPoint(null)} onClick={() => period === 'month' && onJumpToDate(c.date)}>
-                            <circle cx={c.x} cy={c.y} r={8} fill="transparent" />
-                            <circle cx={c.x} cy={c.y} r={4} fill="var(--accent)" stroke="var(--bg-card)" strokeWidth="1.5" />
+                          <g
+                            key={c.date}
+                            style={{ cursor: 'pointer' }}
+                            onMouseEnter={() => setHoverPoint({ label: c.label, mood: c.mood, date: c.date })}
+                            onMouseLeave={() => setHoverPoint(null)}
+                            onClick={() => {
+                              setHoverPoint({ label: c.label, mood: c.mood, date: c.date });
+                              if (period === 'month') onJumpToDate(c.date);
+                            }}
+                          >
+                            <circle cx={c.x} cy={c.y} r={10} fill="transparent" />
+                            {trendChart.coords.length === 1 && (
+                              <circle cx={c.x} cy={c.y} r={9} fill="var(--accent)" opacity="0.2" />
+                            )}
+                            <circle cx={c.x} cy={c.y} r={trendChart.coords.length === 1 ? 5.5 : 4} fill="var(--accent)" stroke="var(--bg-card)" strokeWidth="1.5" />
+                            <title>{`${c.date}: ${c.mood.toFixed(1)}/5`}</title>
                           </g>
                         ))}
+                        {trendChart.coords.length === 1 && (
+                          <text
+                            x={trendChart.coords[0].x}
+                            y={Math.max(12, trendChart.coords[0].y - 12)}
+                            textAnchor="middle"
+                            fontSize="10.5"
+                            fontWeight="600"
+                            fill="var(--text-primary)"
+                          >
+                            {trendChart.coords[0].mood.toFixed(1)}/5
+                          </text>
+                        )}
                         {trendChart.coords.map((c, idx) => {
                           const stride = Math.max(1, Math.ceil(trendChart.coords.length / 6));
                           if (idx % stride !== 0 && idx !== trendChart.coords.length - 1) return null;
@@ -440,14 +498,27 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 <div className="chart-card">
                   <div>
                     <h3>Mood distribution</h3>
-                    <p className="chart-card-sub">How your entries split across moods</p>
+                    <p className="chart-card-sub">How your pages split across moods</p>
                   </div>
                   <div className="donut-wrap">
                     <div className="donut-svg-box">
                       <svg viewBox="0 0 124 124" style={{ width: '100%', height: '100%' }}>
                         <circle cx="62" cy="62" r="49" fill="none" stroke="var(--heatmap-empty)" strokeWidth="12" />
                         {donutSegments.map((seg) => seg.count > 0 && (
-                          <circle key={seg.mood} cx="62" cy="62" r="49" fill="none" stroke={seg.color} strokeWidth="12" strokeDasharray={seg.dasharray} strokeDashoffset={seg.dashoffset} transform="rotate(-90 62 62)" />
+                          <circle
+                            key={seg.mood}
+                            cx="62"
+                            cy="62"
+                            r="49"
+                            fill="none"
+                            stroke={seg.color}
+                            strokeWidth="12"
+                            strokeDasharray={seg.dasharray}
+                            strokeDashoffset={seg.dashoffset}
+                            transform="rotate(-90 62 62)"
+                          >
+                            <title>{`${seg.label}: ${seg.count} (${seg.percent}%)`}</title>
+                          </circle>
                         ))}
                       </svg>
                       <div className="donut-center">
@@ -457,7 +528,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     </div>
                     <div className="donut-legend">
                       {(stats?.moodDistribution || [1, 2, 3, 4, 5].map((m) => ({ mood: m, label: MOOD_META[m].label, count: 0, percent: 0 }))).map((row) => (
-                        <div key={row.mood} className="donut-legend-row">
+                        <div key={row.mood} className="donut-legend-row" title={`${row.count} page${row.count === 1 ? '' : 's'}`}>
                           <span className="donut-legend-left">
                             <MoodIcon mood={row.mood} styleIndex={settings.moodStyle} size={17} />
                             <span>{row.label}</span>

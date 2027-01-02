@@ -1269,7 +1269,11 @@ export const RichEntryEditor: React.FC<RichEntryEditorProps> = ({
                         type="button"
                         className={`mood-pick-btn ${entry.mood === m ? 'selected' : ''}`}
                         onClick={() => {
-                          void handleInstantPatch({ mood: entry.mood === m ? null : m });
+                          const nextMood = entry.mood === m ? null : m;
+                          void handleInstantPatch(
+                            { mood: nextMood },
+                            nextMood ? `Mood set to ${MOOD_META[nextMood].label}` : 'Mood cleared'
+                          );
                           setMoodOpen(false);
                         }}
                       >
